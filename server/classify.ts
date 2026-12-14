@@ -11,6 +11,8 @@ export interface Classification {
   resetAt?: number;
 }
 
+const INDIVIDUAL_QUOTA = /\bindividual quota reached\b/i;
+
 const QUOTA = [
   /insufficient[_ ]quota/i,
   /usage limit (?:reached|exceeded)/i,
@@ -52,7 +54,7 @@ export function classifyTurn(
   for (const item of turn) {
     if (item.type === "error") {
       evidence.push(item.message);
-    } else if (item.type === "notification" && item.level !== "info") {
+    } else if (item.type === "notification" && (item.level !== "info" || INDIVIDUAL_QUOTA.test(item.message))) {
       evidence.push(item.message);
     }
   }
@@ -60,6 +62,16 @@ export function classifyTurn(
   const assistant = lastAssistantText(turn);
   if (assistant && assistant.length <= MAX_ASSISTANT_EVIDENCE_CHARS) {
     evidence.push(assistant);
+  }
+
+  // Antigravity can report a generic transport error alongside its quota warning.
+  if (triggers.quota) {
+    const quotaEvidence = evidence.filter((text) => INDIVIDUAL_QUOTA.test(text));
+    for (const text of quotaEvidence) {
+      const resetAt = parseResetAt(text, now);
+      if (resetAt !== undefined) return { class: "quota", evidence: compact(text, 300), resetAt };
+    }
+    if (quotaEvidence[0]) return { class: "quota", evidence: compact(quotaEvidence[0], 300) };
   }
 
   const ordered: Array<[Classification["class"], RegExp[], boolean]> = [
@@ -95,14 +107,18 @@ export function parseResetAt(text: string, now: number): number | undefined {
     }
   }
 
+  const component = String.raw`(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)`;
   const relative = text.match(
-    /(?:try again|retry|resets?) in (\d+(?:\.\d+)?)\s*(s|sec|seconds?|m|min|minutes?|h|hr|hours?)\b/i,
+    new RegExp(String.raw`(?:try again|retry|resets?) in ((?:${component}\s*)+)\b`, "i"),
   );
   if (relative) {
-    const amount = Number(relative[1]);
-    const unit = relative[2]!.toLowerCase();
-    const factor = unit.startsWith("h") ? 3_600_000 : unit.startsWith("m") ? 60_000 : 1000;
-    return now + amount * factor;
+    let duration = 0;
+    for (const [, amount, unit] of relative[1]!.matchAll(new RegExp(component, "gi"))) {
+      const prefix = unit!.toLowerCase()[0];
+      const factor = prefix === "h" ? 3_600_000 : prefix === "m" ? 60_000 : 1000;
+      duration += Number(amount) * factor;
+    }
+    return now + duration;
   }
 
   const clock = text.match(/resets?(?: at)? (\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);

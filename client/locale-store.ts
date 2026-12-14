@@ -1,7 +1,14 @@
+import { defineTranslations, useTranslation } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { resolveLocale, type LanguageSetting, type Locale } from "../shared/i18n";
 
 type Listener = () => void;
+
+const hostLocaleMessages = defineTranslations({
+  resources: {
+    en: { host: "en" },
+  },
+});
 
 let languageSetting: LanguageSetting = "auto";
 let hostLocaleGetter: () => string | undefined = () => undefined;
@@ -9,6 +16,10 @@ const listeners = new Set<Listener>();
 
 function emit() {
   for (const listener of listeners) listener();
+}
+
+function getLanguageSetting(): LanguageSetting {
+  return languageSetting;
 }
 
 export function setHostLocaleGetter(getter: () => string | undefined): void {
@@ -40,5 +51,7 @@ export function resetLocaleStore(): void {
 }
 
 export function useLocale(): Locale {
-  return useSyncExternalStore(subscribeLocale, getActiveLocale, getActiveLocale);
+  const { locale: hostLocale } = useTranslation(hostLocaleMessages);
+  const setting = useSyncExternalStore(subscribeLocale, getLanguageSetting, getLanguageSetting);
+  return resolveLocale(setting, hostLocale || hostLocaleGetter());
 }

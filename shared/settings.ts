@@ -2,9 +2,9 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const ChainEntrySchema = z.object({
-  /** Paseo provider ID, e.g. "codex", "claude", "opencode". */
+  /** Paseo provider ID or an Antigravity quota group, e.g. "antigravity/gemini". */
   provider: z.string().min(1),
-  /** Model ID for that provider; null resolves the provider's default model. */
+  /** Model ID for that provider; null resolves the default model within the configured group or provider. */
   model: z.string().min(1).nullable().default(null),
   /** Provider mode for the successor; null keeps the provider default. */
   modeId: z.string().min(1).nullable().default(null),
@@ -59,7 +59,7 @@ export const ContinuitySettingsSchema = z.object({
     })
     .default({ quota: 60, rateLimit: 5 }),
   includeSubagents: z.boolean().default(false),
-  /** Automatically write a compact, redacted checkpoint under .paseo/continuity-plus/ after each substantive turn. */
+  /** Automatically write a compact, redacted checkpoint under .paseo/continuity-pro/ after each substantive turn. */
   autoCheckpoint: z.boolean().default(true),
   titleBadges: z.boolean().default(true),
   showComposerPill: z.boolean().default(true),
@@ -75,12 +75,16 @@ export const ContinuitySettingsSchema = z.object({
   warnTimelineChars: z.number().int().min(10_000).max(1_000_000).default(120_000),
   /** Strongly urge starting a new chat once estimated context tokens reach this threshold. */
   warnCriticalTokens: z.number().int().min(30_000).max(1_000_000).default(250_000),
+  /** Automatically send `/compact` in place after a completed turn when context crosses `autoCompactTokens` and the session is idle. */
+  autoCompact: z.boolean().default(false),
+  /** Token threshold for automatic in-place `/compact`. */
+  autoCompactTokens: z.number().int().min(30_000).max(1_000_000).default(250_000),
 });
 
 export type ContinuitySettings = z.output<typeof ContinuitySettingsSchema>;
 
 export const continuitySettings = defineSettings({
-  id: "continuity-plus-config",
+  id: "continuity-pro-config",
   scope: "host",
   version: 1,
   schema: ContinuitySettingsSchema,

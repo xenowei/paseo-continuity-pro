@@ -2,9 +2,31 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { ContinuitySettingsSchema } from "./settings";
 
-export const TRANSITION_KIND = "continuity-plus-transition";
+export const TRANSITION_KIND = "continuity-pro-transition";
 export const TRANSITION_VERSION = 1;
-export const TRANSITION_ROW_ID = "continuity-plus-transition";
+export const TRANSITION_ROW_ID = "continuity-pro-transition";
+
+export const COMPACTION_KIND = "continuity-pro-compaction";
+export const COMPACTION_VERSION = 1;
+
+export const CompactionStatusSchema = z.enum(["compacting", "completed", "interrupted", "failed"]);
+export type CompactionStatus = z.output<typeof CompactionStatusSchema>;
+
+export const CompactionTriggerSchema = z.enum(["auto", "manual"]);
+export type CompactionTrigger = z.output<typeof CompactionTriggerSchema>;
+
+export const CompactionCardSchema = z.object({
+  status: CompactionStatusSchema,
+  trigger: CompactionTriggerSchema,
+  provider: z.string(),
+  preTokens: z.number().int().nonnegative().nullable(),
+  threshold: z.number().int().nonnegative().nullable(),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+  durationSec: z.number().int().nonnegative().nullable(),
+  detail: z.string().nullable(),
+});
+export type CompactionCard = z.output<typeof CompactionCardSchema>;
 
 export const FailureClassSchema = z.enum(["quota", "rate_limit", "overloaded", "manual"]);
 export type FailureClass = z.output<typeof FailureClassSchema>;
@@ -20,7 +42,7 @@ export type TransitionStatus = z.output<typeof TransitionStatusSchema>;
 
 export const TransitionCardSchema = z.object({
   status: TransitionStatusSchema,
-  reason: FailureClassSchema,
+  reason: z.union([FailureClassSchema, z.literal("recovered")]),
   evidence: z.string(),
   fromProvider: z.string(),
   toProvider: z.string().nullable(),
@@ -44,7 +66,7 @@ export const FailoverNowInputSchema = z.object({
   targetProvider: z.string().min(1).optional(),
   /**
    * Manual only. Open the successor on the current provider and model.
-   * Automatic quota / rate-limit failover ignores this and never stays on the same provider.
+   * Automatic quota / rate-limit failover ignores this.
    */
   sameProvider: z.boolean().optional(),
   /** "file" writes a compacted handoff file and points the successor at it. */
@@ -60,7 +82,7 @@ export const FailoverNowOutputSchema = z.object({
 export type FailoverNowOutput = z.output<typeof FailoverNowOutputSchema>;
 
 export const failoverNowRpc = defineRpc({
-  name: "continuity-plus.failover-now",
+  name: "continuity-pro.failover-now",
   input: FailoverNowInputSchema,
   output: FailoverNowOutputSchema,
 });
@@ -72,7 +94,7 @@ export const FailoverStatusSchema = z.object({
 export type FailoverStatus = z.output<typeof FailoverStatusSchema>;
 
 export const getFailoverStatusRpc = defineRpc({
-  name: "continuity-plus.failover-status",
+  name: "continuity-pro.failover-status",
   input: z.object({
     agentId: z.string().min(1),
   }),
@@ -90,11 +112,34 @@ export const SessionHealthSchema = z.object({
   contextMaxTokens: z.number().int().nonnegative().nullable().optional(),
   /** True when the fallback timeline estimator sliced after a compaction boundary. */
   compacted: z.boolean().optional(),
+  /** Transient compaction lifecycle status used to show progress and suppress stale post-compact usage. */
+  compactStatus: z.enum(["compacting", "awaiting_sync"]).optional(),
+  /** Pre-compaction token baseline used to detect stale post-compact host usage reports. */
+  staleContextTokens: z.number().int().nonnegative().nullable().optional(),
 });
 export type SessionHealth = z.output<typeof SessionHealthSchema>;
 
+export const CompactNowInputSchema = z.object({
+  agentId: z.string().min(1),
+  locale: z.enum(["en", "zh-CN"]).optional(),
+});
+export type CompactNowInput = z.input<typeof CompactNowInputSchema>;
+
+export const CompactNowOutputSchema = z.object({
+  ok: z.boolean(),
+  blocked: z.enum(["running", "initializing", "closed"]).optional(),
+  message: z.string(),
+});
+export type CompactNowOutput = z.output<typeof CompactNowOutputSchema>;
+
+export const compactNowRpc = defineRpc({
+  name: "continuity-pro.compact-now",
+  input: CompactNowInputSchema,
+  output: CompactNowOutputSchema,
+});
+
 export const getSessionHealthRpc = defineRpc({
-  name: "continuity-plus.session-health",
+  name: "continuity-pro.session-health",
   input: z.object({
     agentId: z.string().min(1),
     /**
@@ -107,7 +152,7 @@ export const getSessionHealthRpc = defineRpc({
 });
 
 export const getSettingsRpc = defineRpc({
-  name: "continuity-plus.get-settings",
+  name: "continuity-pro.get-settings",
   input: z.object({}),
   output: ContinuitySettingsSchema,
 });

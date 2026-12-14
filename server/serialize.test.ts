@@ -511,7 +511,7 @@ describe("structured handoff extraction, tiered rendering, and awaiting-choice d
     expect(onDisk.split("\n").length).toBeLessThanOrEqual(600);
 
     // Header AND trailing latest choice menu MUST both survive.
-    expect(out).toContain("# Continuity Plus handoff");
+    expect(out).toContain("# Continuity Pro handoff");
     expect(out).toContain("STATUS: AWAITING USER CHOICE");
     expect(out).toContain("1. （推荐）选项Alpha");
     expect(out).toContain("2. 选项Beta");
@@ -559,7 +559,7 @@ describe("structured handoff extraction, tiered rendering, and awaiting-choice d
     expect(out.length).toBeLessThanOrEqual(30_000);
     expect(Buffer.byteLength(onDisk, "utf8")).toBeLessThanOrEqual(44_000);
     expect(onDisk.split("\n").length).toBeLessThanOrEqual(600);
-    expect(out).toContain("# Continuity Plus handoff");
+    expect(out).toContain("# Continuity Pro handoff");
     expect(out).toContain("STATUS: AWAITING USER CHOICE");
     expect(out).toContain("1. （推荐）最终选项A");
     expect(out).toContain("2. 最终选项B");

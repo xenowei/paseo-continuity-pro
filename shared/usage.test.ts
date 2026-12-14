@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isLowQuota, modelIdOf, summarizeQuota, type UsageProvider } from "./usage";
+import { providerBadge } from "./labels";
+import {
+  formatQuotaWindowLabel,
+  isLowQuota,
+  modelIdOf,
+  summarizeQuota,
+  type UsageProvider,
+} from "./usage";
 
 const providers: UsageProvider[] = [
   {
@@ -152,5 +159,32 @@ describe("isLowQuota", () => {
     expect(isLowQuota({ remainingPct: 15, windowLabel: "5h", resetsAt: null }, 15)).toBe(true);
     expect(isLowQuota({ remainingPct: 16, windowLabel: "5h", resetsAt: null }, 15)).toBe(false);
     expect(isLowQuota(null, 15)).toBe(false);
+  });
+});
+
+describe("formatQuotaWindowLabel and providerBadge", () => {
+  it("normalizes Claude and GPT and removes redundant leading family prefixes", () => {
+    expect(formatQuotaWindowLabel("Gemini · 5h", "Gemini")).toBe("5h");
+    expect(formatQuotaWindowLabel("Gemini · Weekly", "Antigravity")).toBe("Gemini · Weekly");
+    expect(formatQuotaWindowLabel("Claude and GPT · Weekly", "Antigravity")).toBe(
+      "Claude / GPT · Weekly",
+    );
+    expect(formatQuotaWindowLabel("Weekly", "Codex")).toBe("Weekly");
+    expect(formatQuotaWindowLabel("  ")).toBe("");
+  });
+
+  it("renders a crisp star badge for Antigravity including non-Gemini models", () => {
+    expect(providerBadge("antigravity", "claude-opus-5-5")).toEqual({
+      badge: "✦",
+      label: "Antigravity",
+    });
+    expect(providerBadge("antigravity", "gemini-pro-orchestrator-neon")).toEqual({
+      badge: "✦",
+      label: "Gemini",
+    });
+    expect(providerBadge("codex", "gpt-6.2-sol")).toEqual({
+      badge: "●",
+      label: "Codex",
+    });
   });
 });

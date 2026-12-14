@@ -11,10 +11,12 @@ import {
   formatIdleDuration,
   formatTokenCompact,
   hasExactContextTokens,
+  isStalePostCompactTokens,
   overlayContextUsage,
   sessionNeedsNewChat,
   sessionWarnLabel,
   sessionWarning,
+  STALE_POST_COMPACT_FALLBACK_TOKENS,
   type SessionThresholds,
 } from "./session-health";
 import { SessionHealthSchema, type SessionHealth } from "./contracts";
@@ -258,8 +260,75 @@ describe("session warning", () => {
         contextTokens: 84_000,
         contextMaxTokens: 1_000_000,
         compacted: true,
+        compactStatus: "awaiting_sync",
+        staleContextTokens: 272_000,
       }),
-    ).toMatchObject({ contextTokens: 84_000, contextMaxTokens: 1_000_000, compacted: true });
+    ).toMatchObject({
+      contextTokens: 84_000,
+      contextMaxTokens: 1_000_000,
+      compacted: true,
+      compactStatus: "awaiting_sync",
+      staleContextTokens: 272_000,
+    });
+  });
+
+  it("suppresses stale post-compact host tokens until live usage genuinely drops", () => {
+    expect(isStalePostCompactTokens(272_000, 272_000)).toBe(true);
+    expect(isStalePostCompactTokens(190_400, 272_000)).toBe(true); // 0.7 * 272k = 190.4k
+    expect(isStalePostCompactTokens(190_399, 272_000)).toBe(false);
+    expect(isStalePostCompactTokens(27_000, 272_000)).toBe(false);
+    expect(isStalePostCompactTokens(STALE_POST_COMPACT_FALLBACK_TOKENS, null)).toBe(true);
+    expect(isStalePostCompactTokens(STALE_POST_COMPACT_FALLBACK_TOKENS - 1, null)).toBe(false);
+    expect(isStalePostCompactTokens(null, 272_000)).toBe(false);
+
+    const awaiting = health({
+      turnCount: 0,
+      timelineChars: 28_000,
+      contextTokens: null,
+      contextMaxTokens: 1_048_576,
+      compacted: true,
+      compactStatus: "awaiting_sync",
+      staleContextTokens: 272_000,
+    });
+
+    // Stale 272k host report after /compact stays suppressed (no red/warning flash).
+    const stillStale = overlayContextUsage(awaiting, {
+      contextTokens: 272_000,
+      contextMaxTokens: 1_048_576,
+    });
+    expect(stillStale).toMatchObject({
+      contextTokens: null,
+      contextMaxTokens: 1_048_576,
+      compactStatus: "awaiting_sync",
+      staleContextTokens: 272_000,
+    });
+    expect(sessionWarning(stillStale!, thresholds, now - 60 * 60_000)).toEqual({
+      idle: false,
+      turns: false,
+      size: false,
+      critical: false,
+    });
+    expect(formatContextTokens(stillStale!, "en")).toBe("compacted (syncs next turn)");
+    expect(formatContextTokens(stillStale!, "zh-CN")).toBe("已压缩（下轮同步 token）");
+
+    // Compaction in progress also suppresses critical/size warnings.
+    expect(
+      sessionWarning(
+        health({ turnCount: 10, timelineChars: 900_000, contextTokens: 280_000, compactStatus: "compacting" }),
+        thresholds,
+        now,
+      ),
+    ).toEqual({ idle: false, turns: false, size: false, critical: false });
+
+    // Once the next turn runs and host usage drops to 27k, awaiting_sync clears automatically.
+    const synced = overlayContextUsage(stillStale, {
+      contextTokens: 27_000,
+      contextMaxTokens: 1_048_576,
+    });
+    expect(synced?.contextTokens).toBe(27_000);
+    expect(synced?.compactStatus).toBeUndefined();
+    expect(synced?.staleContextTokens).toBeNull();
+    expect(formatContextTokens(synced!, "zh-CN")).toBe("27k / 1m token");
   });
 });
 

@@ -47,6 +47,19 @@ describe("classifyTurn", () => {
     expect(result?.resetAt).toBe(1_759_300_000_000);
   });
 
+  it("uses the Antigravity quota warning and its full countdown over a generic 429", () => {
+    const warning = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 16h17m15s.";
+    const now = 1_759_000_000_000;
+    const expected = { class: "quota", evidence: warning, resetAt: now + 58_635_000 };
+    expect(classifyTurn(failed(warning), [user("go")], ALL, now)).toEqual(expected);
+    expect(classifyTurn(completed, [user("go"), assistant(warning)], ALL, now)).toEqual(expected);
+    expect(classifyTurn(failed("HTTP 429"), [
+      user("go"),
+      { type: "notification", level: "info", message: warning },
+    ], ALL, now)).toEqual(expected);
+    expect(classifyTurn(failed(warning), [user("go")], { ...ALL, quota: false }, now)).toBeNull();
+  });
+
   it("detects rate limits from an error item in the latest turn", () => {
     const result = classifyTurn(
       failed("turn failed"),

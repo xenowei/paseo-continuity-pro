@@ -24,15 +24,16 @@ interface Props {
   values: ContinuitySettings;
   save: (next: ContinuitySettings) => void;
   theme: PluginTheme;
+  compact?: boolean;
 }
 
 /** Settings rows for the optional LLM summary used when compacting a handoff. */
-export function SummarySettings({ values, save, theme }: Props) {
+export function SummarySettings({ values, save, theme, compact = false }: Props) {
   const paseo = usePaseo();
   const locale = useLocale();
   const { summary } = values;
   const snapshot = useQuery({
-    queryKey: ["continuity-plus-providers-snapshot"],
+    queryKey: ["continuity-pro-providers-snapshot"],
     queryFn: async () => await paseo.providers.snapshot(),
   });
   const providers = (snapshot.data?.entries ?? []).filter((e) => e.enabled && e.status === "ready");
@@ -54,6 +55,7 @@ export function SummarySettings({ values, save, theme }: Props) {
             <Dropdown
               theme={theme}
               locale={locale}
+              compact={compact}
               value={summary.provider}
               fallbackLabel={t(locale, "settings.summary.selectProvider")}
               options={providers.map((e) => ({ value: e.provider, label: e.label ?? e.provider }))}
@@ -64,6 +66,7 @@ export function SummarySettings({ values, save, theme }: Props) {
             <Dropdown
               theme={theme}
               locale={locale}
+              compact={compact}
               value={summary.model}
               fallbackLabel={t(locale, "common.defaultModel")}
               options={[
@@ -82,7 +85,7 @@ export function SummarySettings({ values, save, theme }: Props) {
             onValueChange={(value) => update({ inputChars: Number(value) })}
           />
           {!summary.provider ? (
-            <Text style={{ color: theme.colors.statusWarning, fontSize: 12 }}>
+            <Text style={{ color: theme.colors.statusWarning, fontSize: 12, paddingHorizontal: 14, paddingVertical: 8 }}>
               {t(locale, "settings.summary.missingProvider")}
             </Text>
           ) : null}

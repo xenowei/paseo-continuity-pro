@@ -2,9 +2,10 @@ import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent
 import { appendFile, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { assertSafeTargetFile, ensureSafeStorageDir, ensureStorageGitignore } from "./storage-guard";
-import type { SessionHealth } from "../shared/contracts";
+import { COMPACTION_KIND, type SessionHealth } from "../shared/contracts";
 import {
   estimateTokensFromChars,
+  isStalePostCompactTokens,
   overlayContextUsage,
   type ContextUsage,
 } from "../shared/session-health";
@@ -177,7 +178,7 @@ export function buildShadowHealthEntry(
   };
 }
 
-/** Appends one shadow comparison JSONL record under `.paseo/continuity-plus/shadow-health.jsonl` (only called when PASEO_CONTINUITY_DEBUG_SHADOW=1). */
+/** Appends one shadow comparison JSONL record under `.paseo/continuity-pro/shadow-health.jsonl` (only called when PASEO_CONTINUITY_DEBUG_SHADOW=1). */
 export async function appendShadowHealthLog(cwd: string, entry: ShadowHealthEntry): Promise<string> {
   return enqueueShadowWrite(cwd, async () => {
     const dir = await ensureSafeStorageDir(cwd);
@@ -221,9 +222,22 @@ export async function appendShadowHealthLog(cwd: string, entry: ShadowHealthEntr
 export interface CompactionSlice {
   items: readonly AgentTimelineItem[];
   compacted: boolean;
+  preCompactTokens?: number | null;
 }
 
-function hasErrorBeforeNextUserMessage(
+function compactionCardStatus(item: AgentTimelineItem): string | null {
+  if (item.type !== "plugin" || item.kind !== COMPACTION_KIND) return null;
+  const data = item.data as { status?: unknown } | null | undefined;
+  return typeof data?.status === "string" ? data.status : null;
+}
+
+function compactionCardPreTokens(item: AgentTimelineItem): number | null {
+  if (item.type !== "plugin" || item.kind !== COMPACTION_KIND) return null;
+  const raw = (item.data as { preTokens?: unknown } | null | undefined)?.preTokens;
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : null;
+}
+
+function hasFailedOrIncompleteCompactBeforeNextUser(
   timeline: readonly AgentTimelineItem[],
   startIndex: number,
 ): boolean {
@@ -231,6 +245,14 @@ function hasErrorBeforeNextUserMessage(
     const next = timeline[j]!;
     if (next.type === "user_message") return false;
     if (next.type === "error") return true;
+    const cardStatus = compactionCardStatus(next);
+    if (
+      cardStatus === "interrupted" ||
+      cardStatus === "failed" ||
+      cardStatus === "compacting"
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -247,10 +269,17 @@ export function sliceAfterLastCompaction(
     if (item.type === "compaction" && item.status === "completed") {
       return { items: timeline.slice(i + 1), compacted: true };
     }
+    if (compactionCardStatus(item) === "completed") {
+      return {
+        items: timeline.slice(i + 1),
+        compacted: true,
+        preCompactTokens: compactionCardPreTokens(item),
+      };
+    }
     if (
       item.type === "user_message" &&
       COMPACT_COMMAND_RE.test(item.text.trim()) &&
-      !hasErrorBeforeNextUserMessage(timeline, i + 1)
+      !hasFailedOrIncompleteCompactBeforeNextUser(timeline, i + 1)
     ) {
       return { items: timeline.slice(i + 1), compacted: true };
     }
@@ -258,10 +287,7 @@ export function sliceAfterLastCompaction(
   return { items: timeline, compacted: false };
 }
 
-export function measureTimeline(
-  timeline: readonly AgentTimelineItem[],
-): Pick<SessionHealth, "turnCount" | "timelineChars" | "compacted"> {
-  const sliced = sliceAfterLastCompaction(timeline);
+function measureSliced(sliced: CompactionSlice): Pick<SessionHealth, "turnCount" | "timelineChars" | "compacted"> {
   const turnCount = countTurns(sliced.items);
   const rawChars = estimateTimelineChars(sliced.items);
   if (sliced.compacted) {
@@ -277,15 +303,46 @@ export function measureTimeline(
   };
 }
 
+export function measureTimeline(
+  timeline: readonly AgentTimelineItem[],
+): Pick<SessionHealth, "turnCount" | "timelineChars" | "compacted"> {
+  return measureSliced(sliceAfterLastCompaction(timeline));
+}
+
 export function healthFromLoaded(
   items: readonly AgentTimelineItem[],
   lastTimestampMs: number | null,
   usage?: ContextUsage | null,
+  options?: { preCompactTokens?: number | null },
 ): SessionHealth {
+  const sliced = sliceAfterLastCompaction(items);
+  const measured = measureSliced(sliced);
   const base: SessionHealth = {
     lastTurnEndedAt: lastTimestampMs === null ? null : Math.trunc(lastTimestampMs),
-    ...measureTimeline(items),
+    ...measured,
   };
+  const knownPreTokens = options?.preCompactTokens ?? sliced.preCompactTokens ?? null;
+  if (
+    sliced.compacted &&
+    measured.turnCount === 0 &&
+    usage?.contextTokens != null &&
+    isStalePostCompactTokens(usage.contextTokens, knownPreTokens)
+  ) {
+    const roundedUsage = Math.round(usage.contextTokens);
+    const staleBaseline =
+      knownPreTokens != null && knownPreTokens > 0
+        ? Math.min(knownPreTokens, roundedUsage)
+        : roundedUsage;
+    return {
+      ...base,
+      contextTokens: null,
+      ...(usage.contextMaxTokens != null
+        ? { contextMaxTokens: Math.round(usage.contextMaxTokens) }
+        : {}),
+      compactStatus: "awaiting_sync",
+      staleContextTokens: staleBaseline,
+    };
+  }
   return overlayContextUsage(base, usage) ?? base;
 }
 

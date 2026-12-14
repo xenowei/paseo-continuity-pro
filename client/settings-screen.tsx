@@ -33,9 +33,10 @@ function selectOptions(current: number, presets: readonly number[], label: (valu
   return values.map((value) => ({ value: String(value), label: label(value) }));
 }
 
-export function SettingsScreen({ theme }: PluginSurfaceProps) {
+export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(continuitySettings);
   const locale = useLocale();
+  const compact = layout.compact;
   const muted = useMemo(() => ({ color: theme.colors.foregroundMuted, fontSize: 13 }), [theme]);
 
   const savedLanguage = settings.status === "ready" ? settings.values.language : null;
@@ -79,7 +80,28 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   );
 
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: compact ? 14 : 16 }}>
+      <SettingsSection title={t(locale, "settings.section.overview")}>
+        <SettingsCard>
+          <View style={{ gap: 8, paddingHorizontal: 14, paddingVertical: 12 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, lineHeight: 19 }}>
+              {t(locale, "settings.overview.summary")}
+            </Text>
+            <View style={{ gap: 4 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+                {t(locale, "settings.overview.antigravity")}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+                {t(locale, "settings.overview.autoCompact")}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+                {t(locale, "settings.overview.sameTab")}
+              </Text>
+            </View>
+          </View>
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title={t(locale, "settings.section.language")}>
         <SettingsCard>
           <SettingsSelect
@@ -132,6 +154,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             chain={values.chain}
             onChainChange={(chain) => save({ ...values, chain })}
             theme={theme}
+            compact={compact}
           />
           <SettingsSwitch
             label={t(locale, "settings.showPill.label")}
@@ -205,6 +228,25 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             )}
             onValueChange={(value) => save({ ...values, warnCriticalTokens: Number(value) })}
           />
+          <SettingsSwitch
+            label={t(locale, "settings.autoCompact.label")}
+            hint={t(locale, "settings.autoCompact.hint")}
+            value={values.autoCompact ?? DEFAULT_SETTINGS.autoCompact}
+            onValueChange={(autoCompact) => save({ ...values, autoCompact })}
+          />
+          {(values.autoCompact ?? DEFAULT_SETTINGS.autoCompact) ? (
+            <SettingsSelect
+              label={t(locale, "settings.autoCompactTokens.label")}
+              hint={t(locale, "settings.autoCompactTokens.hint")}
+              value={String(values.autoCompactTokens ?? DEFAULT_SETTINGS.autoCompactTokens)}
+              options={selectOptions(
+                values.autoCompactTokens ?? DEFAULT_SETTINGS.autoCompactTokens,
+                CRITICAL_TOKENS,
+                (tokens) => t(locale, "settings.warnCritical.option", { tokensK: tokens / 1000 }),
+              )}
+              onValueChange={(value) => save({ ...values, autoCompactTokens: Number(value) })}
+            />
+          ) : null}
         </SettingsCard>
       </SettingsSection>
 
@@ -234,7 +276,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
             value={values.autoCheckpoint}
             onValueChange={(autoCheckpoint) => save({ ...values, autoCheckpoint })}
           />
-          <SummarySettings values={values} save={save} theme={theme} />
+          <SummarySettings values={values} save={save} theme={theme} compact={compact} />
         </SettingsCard>
       </SettingsSection>
 

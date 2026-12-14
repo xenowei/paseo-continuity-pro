@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { cooldownKey, fallbackTargetKey, isCurrentFallbackTarget } from "../shared/fallback-target";
 import { buildSuccessorTitle, providerIdOf, stripBadgePrefix } from "../shared/labels";
 import { parseChain } from "../shared/chain-format";
 import { checkBreaker, chainPositionFromLabels, nextConsecutive, pickNextEntry } from "./chain";
@@ -58,24 +59,23 @@ describe("circuit breaker", () => {
     expect(chainPositionFromLabels("a1", {})).toEqual({ chainId: "a1", sequence: 0, consecutive: 0 });
     expect(
       chainPositionFromLabels("a2", {
-        "continuity-plus.chainId": "a1",
-        "continuity-plus.sequence": "2",
-        "continuity-plus.consecutive": "1",
+        "continuity-pro.chainId": "a1",
+        "continuity-pro.sequence": "2",
+        "continuity-pro.consecutive": "1",
       }),
     ).toEqual({ chainId: "a1", sequence: 2, consecutive: 1 });
   });
 });
 
 describe("ContinuityState", () => {
-  it("claims an agent once and tracks cooldowns and the rate window", () => {
+  it("tracks cooldowns and the rate window", () => {
     let now = 1_000_000;
     const state = new ContinuityState(() => now);
-    expect(state.claim("a")).toBe(true);
-    expect(state.claim("a")).toBe(false);
     state.coolDown("claude/sonnet", now + 60_000);
-    expect(state.isCoolingDown("claude")).toBe(true);
+    expect(state.isCoolingDown("claude/sonnet")).toBe(true);
+    expect(state.isCoolingDown("claude/opus")).toBe(false);
     now += 61_000;
-    expect(state.isCoolingDown("claude")).toBe(false);
+    expect(state.isCoolingDown("claude/sonnet")).toBe(false);
     state.recordFailover();
     expect(state.recentFailovers()).toBe(1);
     now += 11 * 60_000;
@@ -93,7 +93,7 @@ describe("ContinuityState", () => {
     expect(state.startInFlight("agent-1")).toBe(true);
   });
 
-  it("tracks and clears exhausted chains and handled agents", () => {
+  it("tracks and clears exhausted chains", () => {
     const state = new ContinuityState();
     expect(state.isChainExhausted("chain-1")).toBe(false);
     state.markChainExhausted("chain-1");
@@ -101,11 +101,6 @@ describe("ContinuityState", () => {
     state.clearExhaustedChains();
     expect(state.isChainExhausted("chain-1")).toBe(false);
 
-    expect(state.claim("agent-x")).toBe(true);
-    expect(state.isHandled("agent-x")).toBe(true);
-    state.clearHandled();
-    expect(state.isHandled("agent-x")).toBe(false);
-    expect(state.claim("agent-x")).toBe(true);
   });
 });
 
@@ -142,5 +137,30 @@ describe("parseChain", () => {
   it("rejects single-entry chains and garbage", () => {
     expect(typeof parseChain("codex")).toBe("string");
     expect(typeof parseChain("codex, ???")).toBe("string");
+  });
+});
+
+describe("fallbackTargetKey, cooldownKey, and isCurrentFallbackTarget", () => {
+  it("keeps distinct Antigravity models separate as targets while sharing quota-group cooldown keys", () => {
+    expect(fallbackTargetKey("antigravity", "gemini-3-pro")).toBe("antigravity/gemini-3-pro");
+    expect(fallbackTargetKey("antigravity", "gemini-3-flash")).toBe("antigravity/gemini-3-flash");
+    expect(fallbackTargetKey("antigravity", "claude-opus-4-6")).toBe("antigravity/claude-opus-4-6");
+    expect(fallbackTargetKey("antigravity/gemini", null)).toBe("antigravity/gemini");
+
+    expect(cooldownKey("antigravity", "gemini-3-pro")).toBe("antigravity/gemini");
+    expect(cooldownKey("antigravity", "gemini-3-flash")).toBe("antigravity/gemini");
+    expect(cooldownKey("antigravity", "claude-opus-4-6")).toBe("antigravity/claude-gpt");
+    expect(cooldownKey("antigravity", "gpt-oss-120b")).toBe("antigravity/claude-gpt");
+    expect(cooldownKey("claude", "claude-opus-4-6")).toBe("claude/claude-opus-4-6");
+    expect(cooldownKey("claude", "claude-sonnet-4-6")).toBe("claude/claude-sonnet-4-6");
+  });
+
+  it("distinguishes concrete models on the same provider while matching legacy wildcards", () => {
+    expect(isCurrentFallbackTarget("antigravity/gemini-3-pro", "antigravity/gemini-3-flash")).toBe(false);
+    expect(isCurrentFallbackTarget("antigravity/gemini-3-pro", "antigravity/gemini-3-pro")).toBe(true);
+    expect(isCurrentFallbackTarget("antigravity/gemini-3-pro", "antigravity/gemini")).toBe(true);
+    expect(isCurrentFallbackTarget("antigravity/claude-opus-4-6", "antigravity/gemini")).toBe(false);
+    expect(isCurrentFallbackTarget("claude/claude-opus-4-6", "claude")).toBe(true);
+    expect(isCurrentFallbackTarget("claude/claude-opus-4-6", "claude/claude-sonnet-4-6")).toBe(false);
   });
 });

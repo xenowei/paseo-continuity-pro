@@ -1,4 +1,5 @@
-import { LABEL, providerIdOf } from "../shared/labels";
+import { fallbackTargetKey, isCurrentFallbackTarget } from "../shared/fallback-target";
+import { LABEL } from "../shared/labels";
 import type { ChainEntry, ContinuitySettings } from "../shared/settings";
 
 export interface ChainPosition {
@@ -74,26 +75,29 @@ export function nextConsecutive(position: ChainPosition, madeProgress: boolean):
 }
 
 /**
- * Picks the first eligible chain entry after the current provider, wrapping around.
- * The current provider itself is never picked.
+ * Picks the first eligible chain entry after the current quota group or provider, wrapping around.
+ * The current quota group or provider is skipped.
  */
 export function pickNextEntry(input: {
   currentProvider: string;
+  currentModel?: string | null;
   chain: readonly ChainEntry[];
   isCoolingDown: (provider: string) => boolean;
   isAvailable: (provider: string) => boolean;
 }): ChainEntry | null {
-  const current = providerIdOf(input.currentProvider);
+  const current = fallbackTargetKey(input.currentProvider, input.currentModel);
   const { chain } = input;
   if (chain.length === 0) {
     return null;
   }
-  const position = chain.findIndex((entry) => providerIdOf(entry.provider) === current);
+  const position = chain.findIndex((entry) =>
+    isCurrentFallbackTarget(current, fallbackTargetKey(entry.provider, entry.model)),
+  );
   const start = position === -1 ? 0 : position + 1;
   for (let offset = 0; offset < chain.length; offset += 1) {
     const entry = chain[(start + offset) % chain.length]!;
-    const provider = providerIdOf(entry.provider);
-    if (provider === current) continue;
+    const provider = fallbackTargetKey(entry.provider, entry.model);
+    if (isCurrentFallbackTarget(current, provider)) continue;
     if (input.isCoolingDown(provider)) continue;
     if (!input.isAvailable(provider)) continue;
     return entry;

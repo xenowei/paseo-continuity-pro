@@ -6,22 +6,23 @@ import {
   useAgents,
   useComposer,
   useComposers,
-  usePaseo,
+  useRpc,
 } from "@getpaseo/plugin/client";
 import { Action, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo, useState } from "react";
 import {
   COMPACT_COMMAND,
   canCompactAgentStatus,
-  compactAgentContext,
   resolveComposerAgentId,
 } from "../shared/compact";
+import { compactNowRpc } from "../shared/contracts";
 import { t, type Locale } from "../shared/i18n";
 import { useLocale } from "./locale-store";
 
 export interface CompactComposerItemDeps {
   resolveComposers(selector: PluginComposerSelector): readonly PluginComposer[];
   getActiveAgentIds(): readonly string[];
+  onCompacted?(agentId: string): void;
 }
 
 /**
@@ -61,7 +62,7 @@ export function createCompactComposerItem(deps: CompactComposerItemDeps) {
 
   return function CompactComposerItem({ host }: PluginComposerItemProps) {
     const composer = useComposer();
-    const paseo = usePaseo();
+    const compactNow = useRpc(compactNowRpc);
     const toast = useToast();
     const locale = useLocale();
     const agentRefs = useAgents();
@@ -92,6 +93,14 @@ export function createCompactComposerItem(deps: CompactComposerItemDeps) {
         if (busy) return;
         setBusy(true);
         try {
+          if (knownStatus !== undefined) {
+            const localGuard = canCompactAgentStatus(knownStatus, locale);
+            if (!localGuard.ok) {
+              toast.show(localGuard.message, { variant: "warning" });
+              return;
+            }
+          }
+
           let targetAgentId = liveAgentId;
           if (!targetAgentId) {
             await composer.focus().catch(() => {});
@@ -109,16 +118,15 @@ export function createCompactComposerItem(deps: CompactComposerItemDeps) {
             return;
           }
 
-          const result = await compactAgentContext({
-            paseo,
+          const result = await compactNow({
             agentId: targetAgentId,
             locale,
-            ...(knownStatus !== undefined ? { status: knownStatus } : {}),
           });
           if (!result.ok) {
             toast.show(result.message, { variant: result.blocked ? "warning" : "error" });
             return;
           }
+          deps.onCompacted?.(targetAgentId);
           toast.show(result.message, { variant: "success" });
         } catch (err) {
           toast.error(err instanceof Error ? err.message : String(err));
@@ -126,7 +134,7 @@ export function createCompactComposerItem(deps: CompactComposerItemDeps) {
           setBusy(false);
         }
       },
-      [busy, liveAgentId, composer, candidateAgentIds, paseo, toast, locale],
+      [busy, liveAgentId, composer, candidateAgentIds, compactNow, deps, toast, locale],
     );
 
     if (composer.context !== "agent") return null;

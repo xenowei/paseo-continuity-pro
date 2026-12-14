@@ -65,6 +65,10 @@ export function modelIdOf(provider: string, model?: string | null): string | nul
   return extracted.length > 0 ? extracted : null;
 }
 
+export function modelFamilyMatches(model: string, family: string): boolean {
+  return FAMILY_RULES.some((rule) => rule.family === family && rule.pattern.test(model));
+}
+
 function detectScope(text: string): ModelScope {
   const families = new Set<string>();
   const subfamilies = new Set<string>();
@@ -153,13 +157,26 @@ export function summarizeQuota(
   providers: readonly UsageProvider[],
   provider: string,
   model?: string | null,
+  catalogModelIds: readonly string[] = [],
 ): QuotaSummary | null {
   const id = providerIdOf(provider);
   const report = providers.find((candidate) => providerIdOf(candidate.providerId) === id);
   if (!report || report.status !== "available") return null;
 
   const resolvedModel = modelIdOf(provider, model);
-  const scopedWindows = selectWindowsForModel(report.windows, resolvedModel);
+  const modelTokens = new Set(catalogModelIds.map((id) => id.toLowerCase()));
+  const selected = resolvedModel?.toLowerCase();
+  const matching = [];
+  const unassigned = [];
+  for (const window of report.windows) {
+    const tokens: string[] = windowText(window).toLowerCase().match(/[a-z0-9][a-z0-9._:/-]*/g) ?? [];
+    if (selected && tokens.includes(selected)) {
+      matching.push(window);
+    } else if (!tokens.some((token) => modelTokens.has(token))) {
+      unassigned.push(window);
+    }
+  }
+  const scopedWindows = [...matching, ...selectWindowsForModel(unassigned, resolvedModel)];
 
   let tightest: QuotaSummary | null = null;
   for (const window of scopedWindows) {
@@ -180,4 +197,26 @@ export function isLowQuota(summary: QuotaSummary | null, warnAtRemainingPct: num
 
 export function formatPct(pct: number): string {
   return `${Math.round(pct)}%`;
+}
+
+/**
+ * Normalizes quota window labels for compact display and drops a redundant
+ * leading family prefix when the adjacent provider label already names it.
+ */
+export function formatQuotaWindowLabel(
+  windowLabel: string,
+  providerLabel?: string | null,
+): string {
+  let normalized = windowLabel.trim().replace(/\bClaude\s+and\s+GPT\b/gi, "Claude / GPT");
+  if (!normalized) return "";
+  const family = providerLabel?.trim().toLowerCase();
+  if (family) {
+    const escaped = family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const prefixRe = new RegExp(`^${escaped}\\s*[·•:/-]\\s*(.+)$`, "i");
+    const match = normalized.match(prefixRe);
+    if (match?.[1]?.trim()) {
+      normalized = match[1].trim();
+    }
+  }
+  return normalized;
 }

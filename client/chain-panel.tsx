@@ -1,7 +1,8 @@
 import { type PluginAgentPanelProps, usePaseo, useRpc } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { failoverNowRpc, getFailoverStatusRpc } from "../shared/contracts";
 import { t } from "../shared/i18n";
 import { LABEL, providerBadge } from "../shared/labels";
@@ -42,7 +43,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
   }, [navigation]);
 
   const chain = useQuery({
-    queryKey: ["continuity-plus-chain", agentId],
+    queryKey: ["continuity-pro-chain", agentId],
     refetchInterval: 10_000,
     queryFn: async (): Promise<ChainRow[]> => {
       const self = await paseo.agents.ref(agentId).refresh();
@@ -86,7 +87,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
         signal: controller.signal,
       });
       if (!result || controller.signal.aborted) return;
-      if (result.status === "created" && result.newAgentId && navigation) {
+      if (result.status === "created" && result.newAgentId && result.newAgentId !== agentId && navigation) {
         navigation.openAgent({ agentId: result.newAgentId });
       } else if (result.status !== "created") {
         setSwitchError(result.message);
@@ -120,14 +121,23 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
         backgroundColor: theme.colors.surface1,
       },
       current: { borderColor: theme.colors.accent },
-      badge: { color: theme.colors.foreground, fontSize: 18, width: 22, textAlign: "center" as const },
-      rowText: { flex: 1, gap: 2 },
+      badge: { color: theme.colors.foreground, fontSize: 18, width: 22, flexShrink: 0, textAlign: "center" as const },
+      rowText: { flex: 1, minWidth: 0, gap: 2 },
       title: { color: theme.colors.foreground, fontSize: 14 },
-      button: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: theme.colors.accent },
+      button: {
+        minHeight: layout.compact ? 38 : undefined,
+        paddingHorizontal: layout.compact ? 14 : 12,
+        paddingVertical: layout.compact ? 8 : 6,
+        justifyContent: "center" as const,
+        flexShrink: 0,
+        borderRadius: 8,
+        backgroundColor: theme.colors.accent,
+      },
       buttonText: { color: theme.colors.accentForeground, fontSize: 13, fontWeight: "600" as const },
       switchBar: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
+        flexWrap: "wrap" as const,
         gap: 8,
         marginVertical: 4,
       },
@@ -142,6 +152,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
         <Pressable
           accessibilityRole="button"
           disabled={switching}
+          hitSlop={layout.compact ? 4 : 0}
           style={styles.button}
           onPress={() => void handleSwitch()}
         >
@@ -179,6 +190,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t(locale, "chainPanel.openLabel", { title: row.title })}
+                hitSlop={layout.compact ? 4 : 0}
                 style={styles.button}
                 onPress={() => navigation.openAgent({ agentId: row.id })}
               >

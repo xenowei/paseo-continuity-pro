@@ -126,7 +126,7 @@ export function renderCheckpointMarkdown(input: CheckpointInput): string {
     `- **Last outcome**: ${input.outcomeKind}`,
     `- **Working dir**: \`${displayPath(input.cwd)}\``,
     "",
-    "> Auto-saved by Continuity Plus on turn end (0 LLM tokens). Read this and inspect `git status` / `git diff` to resume seamlessly.",
+    "> Auto-saved by Continuity Pro on turn end (0 LLM tokens). Read this and inspect `git status` / `git diff` to resume seamlessly.",
   ];
 
   if (firstTask) {
@@ -228,9 +228,9 @@ async function rebuildLatestIndex(baseDir: string, checkpointsDir: string, nowMs
   const top = entries.slice(0, MAX_INDEX_ENTRIES);
 
   const lines: string[] = [
-    "# Continuity Plus · Latest Checkpoints",
+    "# Continuity Pro · Latest Checkpoints",
     "",
-    "> Auto-maintained by Continuity Plus after each substantive turn (0 LLM tokens; keeps up to 15 sessions from the last 7 days). Read this table and open the matching checkpoint file to resume in a new chat or after a disconnect.",
+    "> Auto-maintained by Continuity Pro after each substantive turn (0 LLM tokens; keeps up to 15 sessions from the last 7 days). Read this table and open the matching checkpoint file to resume in a new chat or after a disconnect.",
     "",
     "| Updated (UTC) | Session Title | Provider | Turns | Outcome | Checkpoint |",
     "|---|---|---|---:|---|---|",
@@ -248,7 +248,7 @@ async function rebuildLatestIndex(baseDir: string, checkpointsDir: string, nowMs
 
 /**
  * Persists a compact, redacted checkpoint for the current session under
- * `<cwd>/.paseo/continuity-plus/checkpoints/<safeId>.md` and refreshes `LATEST.md`.
+ * `<cwd>/.paseo/continuity-pro/checkpoints/<safeId>.md` and refreshes `LATEST.md`.
  */
 export async function writeAutoCheckpoint(input: CheckpointInput): Promise<CheckpointWriteResult> {
   if (!input.cwd || !shouldWriteCheckpoint(input.turnCount, input.timeline)) {

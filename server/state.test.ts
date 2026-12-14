@@ -59,3 +59,27 @@ describe("ContinuityState manualJobs lifecycle & TTL", () => {
     expect(state.getManualJob("fresh-agent")).toEqual({ phase: "running", result: null });
   });
 });
+
+describe("ContinuityState autoCompacts backoff tracking", () => {
+  it("records, retrieves, clears individual, and clears all auto-compact attempts", () => {
+    let now = 10_000;
+    const state = new ContinuityState(() => now);
+
+    expect(state.nowMs()).toBe(10_000);
+    expect(state.getAutoCompact("agent-1")).toBeNull();
+
+    state.recordAutoCompact("agent-1", 6);
+    now = 25_000;
+    state.recordAutoCompact("agent-2", 9);
+
+    expect(state.getAutoCompact("agent-1")).toEqual({ at: 10_000, userTurns: 6 });
+    expect(state.getAutoCompact("agent-2")).toEqual({ at: 25_000, userTurns: 9 });
+
+    state.clearAutoCompact("agent-1");
+    expect(state.getAutoCompact("agent-1")).toBeNull();
+    expect(state.getAutoCompact("agent-2")).toEqual({ at: 25_000, userTurns: 9 });
+
+    state.clearAutoCompacts();
+    expect(state.getAutoCompact("agent-2")).toBeNull();
+  });
+});

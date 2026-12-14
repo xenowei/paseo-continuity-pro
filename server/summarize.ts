@@ -243,7 +243,7 @@ export async function summarizeTimeline(
         systemPrompt: SYSTEM_PROMPT,
         ...(thinkingOptionId ? { thinkingOptionId } : {}),
       },
-      title: "Continuity Plus summary",
+      title: "Continuity Pro summary",
       prompt: `${INSTRUCTIONS}\n\n${source}`,
       labels: { [LABEL.provider]: summary.provider, [LABEL.reason]: "summary" },
     });
@@ -251,7 +251,7 @@ export async function summarizeTimeline(
       const result = await handle.waitForFinish(summary.timeoutSeconds * 1000);
       const text = result.lastMessage?.trim();
       if (result.status !== "idle" || !text) {
-        console.log("[continuity-plus] summary unusable", { status: result.status, error: result.error });
+        console.log("[continuity-pro] summary unusable", { status: result.status, error: result.error });
         return null;
       }
       return { text: redact(text), by };
@@ -259,7 +259,7 @@ export async function summarizeTimeline(
       await handle.archive().catch(() => {});
     }
   } catch (error) {
-    console.log("[continuity-plus] summary failed, using plain transcript", error);
+    console.log("[continuity-pro] summary failed, using plain transcript", error);
     return null;
   }
 }

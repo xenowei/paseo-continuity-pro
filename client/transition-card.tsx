@@ -7,6 +7,8 @@ import {
   type TransitionCard as CardData,
 } from "../shared/contracts";
 import { t, type MessageKey } from "../shared/i18n";
+import { modelIdOf } from "../shared/usage";
+import { quotaGroupLabel } from "../shared/fallback-target";
 import { providerBadge } from "../shared/labels";
 import { useLocale } from "./locale-store";
 import { runManualFailoverAndWait } from "./wait-failover";
@@ -16,6 +18,7 @@ const REASON_KEY: Record<CardData["reason"], MessageKey> = {
   rate_limit: "transition.reason.rate_limit",
   overloaded: "transition.reason.overloaded",
   manual: "transition.reason.manual",
+  recovered: "transition.reason.recovered",
 };
 
 export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
@@ -23,8 +26,8 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
   const locale = useLocale();
   const nav = (props as any).navigation;
   const data = item.data;
-  const from = providerBadge(data.fromProvider);
-  const to = data.toProvider ? providerBadge(data.toProvider) : null;
+  const from = transitionProvider(data.fromProvider);
+  const to = data.toProvider ? transitionProvider(data.toProvider) : null;
 
   const rpc = useRpc(failoverNowRpc);
   const readFailoverStatus = useRpc(getFailoverStatusRpc);
@@ -57,7 +60,7 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
       });
       if (!result || controller.signal.aborted) return;
       setRetryMessage(result.message);
-      if (result.status === "created" && result.newAgentId && nav?.openAgent) {
+      if (result.status === "created" && result.newAgentId && result.newAgentId !== agentId && nav?.openAgent) {
         nav.openAgent({ agentId: result.newAgentId });
       }
     } catch (err: any) {
@@ -93,18 +96,22 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
         borderLeftColor: tone,
         backgroundColor: theme.colors.surface1,
       },
-      title: { color: theme.colors.foreground, fontSize: 14, fontWeight: "600" as const },
-      body: { color: theme.colors.foreground, fontSize: 13 },
-      muted: { color: theme.colors.foregroundMuted, fontSize: 12 },
+      title: { color: theme.colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" as const },
+      body: { color: theme.colors.foreground, fontSize: 13, lineHeight: 19 },
+      muted: { color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17 },
+      retryMessage: { flexShrink: 1 },
       buttonRow: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
+        flexWrap: "wrap" as const,
         gap: 8,
         marginTop: 4,
       },
       button: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+        minHeight: layout.compact ? 36 : undefined,
+        paddingHorizontal: layout.compact ? 14 : 12,
+        paddingVertical: layout.compact ? 8 : 6,
+        justifyContent: "center" as const,
         borderRadius: 8,
         backgroundColor: theme.colors.accent,
         alignSelf: "flex-start" as const,
@@ -142,10 +149,12 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
     <View style={styles.card} accessibilityRole="summary">
       <Text style={styles.title}>{headline}</Text>
       <Text style={styles.body}>
-        {t(locale, "transition.stoppedBody", {
-          from: `${from.badge} ${from.label}`,
-          reason: t(locale, REASON_KEY[data.reason]),
-        })}
+        {data.reason === "recovered"
+          ? t(locale, REASON_KEY.recovered)
+          : t(locale, "transition.stoppedBody", {
+              from: `${from.badge} ${from.label}`,
+              reason: t(locale, REASON_KEY[data.reason]),
+            })}
       </Text>
       {data.evidence ? <Text style={styles.muted}>{`“${data.evidence}”`}</Text> : null}
       {data.toAgentId ? (
@@ -181,9 +190,17 @@ export function TransitionCard(props: PluginTimelineItemProps<CardData>) {
               <Text style={styles.buttonText}>{t(locale, "transition.retry")}</Text>
             )}
           </Pressable>
-          {retryMessage ? <Text style={styles.muted}>{retryMessage}</Text> : null}
+          {retryMessage ? <Text style={[styles.muted, styles.retryMessage]}>{retryMessage}</Text> : null}
         </View>
       ) : null}
     </View>
   );
+}
+
+function transitionProvider(target: string) {
+  const badge = providerBadge(target);
+  const group = quotaGroupLabel(target);
+  const model = modelIdOf(target);
+  if (group) return { ...badge, label: `Antigravity · ${group}` };
+  return model ? { ...badge, label: `${badge.label} · ${model}` } : badge;
 }

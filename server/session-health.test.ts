@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { COMPACTION_KIND, COMPACTION_VERSION, type CompactionCard } from "../shared/contracts";
 import { DEFAULT_SETTINGS } from "../shared/settings";
 import { sessionNeedsNewChat, sessionWarning } from "../shared/session-health";
 import { fetchAgentContextUsage, loadTimeline, sessionHealthFromTimeline } from "./failover";
@@ -206,6 +207,73 @@ describe("timeline measurement", () => {
     expect(measured.compacted).toBe(true);
     expect(measured.turnCount).toBe(2);
     expect(measured.timelineChars).toBeLessThan(40_000);
+  });
+
+  it("slices on completed continuity-pro-compaction cards and refuses interrupted/failed/compacting cards", () => {
+    const hugeOld = "f".repeat(900_000);
+    const makeCard = (status: CompactionCard["status"], preTokens: number | null = 272_000): AgentTimelineItem => ({
+      type: "plugin",
+      pluginId: "continuity-pro",
+      id: `row-${status}`,
+      kind: COMPACTION_KIND,
+      version: COMPACTION_VERSION,
+      data: {
+        status,
+        trigger: "auto",
+        provider: "antigravity",
+        preTokens,
+        threshold: 250_000,
+        startedAt: "2026-12-14T03:20:00.000Z",
+        finishedAt: status === "compacting" ? null : "2026-12-14T03:20:38.000Z",
+        durationSec: status === "compacting" ? null : 38,
+        detail: null,
+      },
+    });
+
+    const completedTimeline: AgentTimelineItem[] = [
+      user("turn-1"),
+      assistant(hugeOld),
+      user("/compact"),
+      makeCard("completed", 272_000),
+    ];
+    const slicedCompleted = sliceAfterLastCompaction(completedTimeline);
+    expect(slicedCompleted.compacted).toBe(true);
+    expect(slicedCompleted.items).toHaveLength(0);
+    expect(slicedCompleted.preCompactTokens).toBe(272_000);
+
+    // Immediately after completed /compact, stale host usage (272k) switches health to awaiting_sync.
+    const staleHealth = healthFromLoaded(
+      completedTimeline,
+      1_700_000_000_000,
+      { contextTokens: 272_000, contextMaxTokens: 1_048_576 },
+    );
+    expect(staleHealth.compactStatus).toBe("awaiting_sync");
+    expect(staleHealth.contextTokens).toBeNull();
+    expect(staleHealth.staleContextTokens).toBe(272_000);
+    expect(staleHealth.contextMaxTokens).toBe(1_048_576);
+
+    // If the host already dropped contextTokens (e.g. Codex reports 32k right away), keep exact count.
+    const freshHealth = healthFromLoaded(
+      completedTimeline,
+      1_700_000_000_000,
+      { contextTokens: 32_000, contextMaxTokens: 1_048_576 },
+    );
+    expect(freshHealth.compactStatus).toBeUndefined();
+    expect(freshHealth.contextTokens).toBe(32_000);
+
+    // Interrupted / failed / compacting cards MUST NOT treat /compact as having reset context.
+    for (const badStatus of ["interrupted", "failed", "compacting"] as const) {
+      const badTimeline: AgentTimelineItem[] = [
+        user("turn-1"),
+        assistant(hugeOld),
+        user("/compact"),
+        makeCard(badStatus, 272_000),
+        user("interrupting follow-up"),
+      ];
+      const badSlice = sliceAfterLastCompaction(badTimeline);
+      expect(badSlice.compacted).toBe(false);
+      expect(badSlice.items).toHaveLength(5);
+    }
   });
 
   it("fetches authoritative host context usage and merges it into sessionHealthFromTimeline", async () => {
@@ -419,7 +487,7 @@ describe("charsBreakdown and v2 anti-bloat / anti-underreport", () => {
       buildShadowHealthEntry(`agent-shadow-${i}`, [user("hi"), assistant("hello")], 1_700_000_000_000 + i * 1_000),
     );
     const paths = await Promise.all(entries.map((entry) => appendShadowHealthLog(cwd, entry)));
-    expect(paths[0]!.replace(/\\/g, "/")).toContain("/.paseo/continuity-plus/shadow-health.jsonl");
+    expect(paths[0]!.replace(/\\/g, "/")).toContain("/.paseo/continuity-pro/shadow-health.jsonl");
     const raw = await readFile(paths[0]!, "utf8");
     const lines = raw.trim().split("\n");
     expect(lines).toHaveLength(5);

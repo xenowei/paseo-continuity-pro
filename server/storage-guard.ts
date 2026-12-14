@@ -1,7 +1,7 @@
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 
-export const CONTINUITY_DIR_SEGMENTS = [".paseo", "continuity-plus"] as const;
+export const CONTINUITY_DIR_SEGMENTS = [".paseo", "continuity-pro"] as const;
 
 function isWithinDirectory(rootReal: string, candidateReal: string): boolean {
   const rel = relative(rootReal, candidateReal);
@@ -10,7 +10,7 @@ function isWithinDirectory(rootReal: string, candidateReal: string): boolean {
 }
 
 /**
- * Ensures `<cwd>/.paseo/continuity-plus[/...subSegments]` exists as real directories
+ * Ensures `<cwd>/.paseo/continuity-pro[/...subSegments]` exists as real directories
  * strictly inside `<cwd>`, rejecting any symlink/junction component or non-directory.
  */
 export async function ensureSafeStorageDir(

@@ -156,7 +156,7 @@ describe("writeAutoCheckpoint", () => {
     expect(res1.written).toBe(true);
 
     // Plant an 8-day-old stale checkpoint to verify auto-pruning.
-    const stalePath = join(cwd, ".paseo", "continuity-plus", "checkpoints", "stale-old.md");
+    const stalePath = join(cwd, ".paseo", "continuity-pro", "checkpoints", "stale-old.md");
     await writeFile(stalePath, "# Checkpoint: Old\n", "utf8");
     const eightDaysAgo = new Date(now - 8 * 24 * 60 * 60 * 1_000);
     await utimes(stalePath, eightDaysAgo, eightDaysAgo);
@@ -173,11 +173,11 @@ describe("writeAutoCheckpoint", () => {
     });
     expect(res2.written).toBe(true);
 
-    const gitignore = await readFile(join(cwd, ".paseo", "continuity-plus", ".gitignore"), "utf8");
+    const gitignore = await readFile(join(cwd, ".paseo", "continuity-pro", ".gitignore"), "utf8");
     expect(gitignore).toBe("*\n");
 
     const latest = await readFile(res2.latestPath!, "utf8");
-    expect(latest).toContain("# Continuity Plus · Latest Checkpoints");
+    expect(latest).toContain("# Continuity Pro · Latest Checkpoints");
     expect(latest).toContain("Beta task");
     expect(latest).toContain("Alpha task");
     expect(latest).not.toContain("stale-old");
@@ -215,7 +215,7 @@ describe("writeAutoCheckpoint", () => {
       }),
     ]);
 
-    const latest = await readFile(join(cwd, ".paseo", "continuity-plus", "LATEST.md"), "utf8");
+    const latest = await readFile(join(cwd, ".paseo", "continuity-pro", "LATEST.md"), "utf8");
     expect(latest).toContain("Race 1");
     expect(latest).toContain("Race 2");
   });
@@ -223,7 +223,7 @@ describe("writeAutoCheckpoint", () => {
   it("preserves an existing .gitignore file", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "continuity-ckpt-ignore-"));
     directories.push(cwd);
-    const baseDir = join(cwd, ".paseo", "continuity-plus");
+    const baseDir = join(cwd, ".paseo", "continuity-pro");
     await mkdir(baseDir, { recursive: true });
     const customIgnore = "# keep me\ncheckpoints/\n";
     await writeFile(join(baseDir, ".gitignore"), customIgnore, "utf8");
@@ -246,7 +246,7 @@ describe("writeAutoCheckpoint", () => {
     const outside = await mkdtemp(join(tmpdir(), "continuity-ckpt-link-out-"));
     directories.push(cwd, outside);
 
-    const baseDir = join(cwd, ".paseo", "continuity-plus");
+    const baseDir = join(cwd, ".paseo", "continuity-pro");
     await mkdir(baseDir, { recursive: true });
     await symlink(outside, join(baseDir, "checkpoints"), DIR_LINK_TYPE);
 
@@ -266,13 +266,13 @@ describe("writeAutoCheckpoint", () => {
     await expect(readFile(join(baseDir, "LATEST.md"), "utf8")).rejects.toThrow();
   });
 
-  it("rejects linked .paseo/continuity-plus directory before writing anything outside workspace", async () => {
+  it("rejects linked .paseo/continuity-pro directory before writing anything outside workspace", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "continuity-ckpt-base-ws-"));
     const outside = await mkdtemp(join(tmpdir(), "continuity-ckpt-base-out-"));
     directories.push(cwd, outside);
 
     await mkdir(join(cwd, ".paseo"), { recursive: true });
-    await symlink(outside, join(cwd, ".paseo", "continuity-plus"), DIR_LINK_TYPE);
+    await symlink(outside, join(cwd, ".paseo", "continuity-pro"), DIR_LINK_TYPE);
 
     await expect(
       writeAutoCheckpoint({

@@ -17,17 +17,17 @@ describe("writeHandoffFile", () => {
     directories.push(cwd);
     const prompt = await writeHandoffFile(cwd, "abcdef1234567890", "transcript");
     const shown = prompt.split("\n").find((line) => line.startsWith("Read the handoff file first: "))?.slice("Read the handoff file first: ".length);
-    expect(shown).toMatch(/\/\.paseo\/continuity-plus\/handoff-abcdef12-\d+\.md$/);
+    expect(shown).toMatch(/\/\.paseo\/continuity-pro\/handoff-abcdef12-\d+\.md$/);
     expect(shown).not.toContain("\\");
     const native = sep === "\\" ? shown!.replace(/\//g, "\\") : shown!;
     expect(await readFile(native, "utf8")).toBe("transcript\n");
-    expect(await readFile(join(cwd, ".paseo", "continuity-plus", ".gitignore"), "utf8")).toBe("*\n");
+    expect(await readFile(join(cwd, ".paseo", "continuity-pro", ".gitignore"), "utf8")).toBe("*\n");
   });
 
-  it("preserves an existing .paseo/continuity-plus/.gitignore", async () => {
+  it("preserves an existing .paseo/continuity-pro/.gitignore", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "continuity-handoff-ignore-"));
     directories.push(cwd);
-    const storageDir = join(cwd, ".paseo", "continuity-plus");
+    const storageDir = join(cwd, ".paseo", "continuity-pro");
     await mkdir(storageDir, { recursive: true });
     const existingIgnore = "# custom rules\n!LATEST.md\n";
     await writeFile(join(storageDir, ".gitignore"), existingIgnore, "utf8");
@@ -37,13 +37,13 @@ describe("writeHandoffFile", () => {
     expect(await readFile(join(storageDir, ".gitignore"), "utf8")).toBe(existingIgnore);
   });
 
-  it("rejects linked .paseo or continuity-plus directories redirecting outside workspace", async () => {
+  it("rejects linked .paseo or continuity-pro directories redirecting outside workspace", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "continuity-handoff-ws-"));
     const outside = await mkdtemp(join(tmpdir(), "continuity-handoff-out-"));
     directories.push(cwd, outside);
 
     await mkdir(join(cwd, ".paseo"), { recursive: true });
-    await symlink(outside, join(cwd, ".paseo", "continuity-plus"), DIR_LINK_TYPE);
+    await symlink(outside, join(cwd, ".paseo", "continuity-pro"), DIR_LINK_TYPE);
 
     await expect(writeHandoffFile(cwd, "abcdef1234567890", "secret transcript")).rejects.toThrow(/symbolic link/i);
     expect(await readdir(outside)).toEqual([]);

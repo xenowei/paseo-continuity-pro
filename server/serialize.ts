@@ -122,7 +122,7 @@ export function buildHandoffPrompt(
         : Number.POSITIVE_INFINITY;
 
   const headerLines = [
-    "# Continuity Plus handoff",
+    "# Continuity Pro handoff",
     "",
     `The previous agent (provider \`${meta.fromProvider}\`, agent id \`${meta.fromAgentId}\`) stopped: ${REASON_TEXT[meta.reason]}${meta.evidence ? ` — "${meta.evidence}"` : ""}.`,
     `You are continuing the same task in the same working directory \`${displayPath(meta.cwd)}\`.`,

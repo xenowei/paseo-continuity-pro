@@ -1,6 +1,12 @@
-import type { FailoverStatus, ManualFailoverResult, SessionHealth } from "../shared/contracts";
+import type {
+  CompactionTrigger,
+  FailoverStatus,
+  ManualFailoverResult,
+  SessionHealth,
+} from "../shared/contracts";
+import { cooldownKey } from "../shared/fallback-target";
 import { providerIdOf } from "../shared/labels";
-import { GLOBAL_WINDOW_MS } from "./chain";
+import { GLOBAL_WINDOW_MS, type ChainPosition } from "./chain";
 
 export const SESSION_FAILURE_TTL_MS = 10 * 60_000;
 export const MANUAL_JOB_TTL_MS = 10 * 60_000;
@@ -15,8 +21,35 @@ interface ManualJobRecord {
  * In-memory failover state for one plugin process. Lost on reload or daemon
  * restart; durable chain counters live in agent labels instead.
  */
+export interface AutomaticSwitch {
+  provider: string;
+  model: string;
+  position: ChainPosition;
+  userTurns: number;
+}
+
+export interface AutoCompactAttempt {
+  at: number;
+  userTurns: number;
+}
+
+export interface ActiveCompaction {
+  rowId: string;
+  trigger: CompactionTrigger;
+  provider: string;
+  preTokens: number | null;
+  threshold: number | null;
+  startedAtMs: number;
+  turnId: string | null;
+  showCard: boolean;
+  initialWrite: Promise<void>;
+}
+
+const COMPACT_ACTIVE_STALE_MS = 10 * 60_000;
+const MAX_COMPLETED_TURNS = 100;
+
 export class ContinuityState {
-  private readonly handled = new Set<string>();
+  readonly automaticSwitches = new Map<string, AutomaticSwitch>();
   private readonly inFlight = new Set<string>();
   private readonly cooldowns = new Map<string, number>();
   private failoverTimes: number[] = [];
@@ -28,24 +61,18 @@ export class ContinuityState {
   private readonly sessionFailures = new Map<string, number>();
   /** In-memory tracking for detached manual handoff jobs. */
   private readonly manualJobs = new Map<string, ManualJobRecord>();
+  /** Per-agent cooldown and turn tracking for automatic in-place `/compact` retries. */
+  private readonly autoCompacts = new Map<string, AutoCompactAttempt>();
+  /** Per-agent active in-place `/compact` tracking for timeline card lifecycle & anti-interrupt guards. */
+  private readonly activeCompacts = new Map<string, ActiveCompaction>();
+  /** Bounded set of recently completed turn IDs to prevent late turn.before hooks from reviving finished turns. */
+  private readonly completedTurns = new Set<string>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** Claims an agent for failover. Returns false if it was already claimed. */
-  claim(agentId: string): boolean {
-    if (this.handled.has(agentId)) {
-      return false;
-    }
-    this.handled.add(agentId);
-    return true;
-  }
-
-  release(agentId: string): void {
-    this.handled.delete(agentId);
-  }
-
-  isHandled(agentId: string): boolean {
-    return this.handled.has(agentId);
+  /** Current clock timestamp in epoch milliseconds. */
+  nowMs(): number {
+    return this.now();
   }
 
   /** Marks an agent as having started an active failover attempt. */
@@ -66,13 +93,16 @@ export class ContinuityState {
   }
 
   coolDown(provider: string, until: number): void {
-    const id = providerIdOf(provider);
+    const id = cooldownKey(provider);
     this.cooldowns.set(id, Math.max(until, this.cooldowns.get(id) ?? 0));
   }
 
   isCoolingDown(provider: string): boolean {
-    const until = this.cooldowns.get(providerIdOf(provider));
-    return until !== undefined && until > this.now();
+    const until = Math.max(
+      this.cooldowns.get(cooldownKey(provider)) ?? 0,
+      this.cooldowns.get(providerIdOf(provider)) ?? 0,
+    );
+    return until > this.now();
   }
 
   recordFailover(): void {
@@ -90,17 +120,17 @@ export class ContinuityState {
     this.exhaustedChains.add(chainId);
   }
 
+  clearChainExhausted(chainId: string): void {
+    this.exhaustedChains.delete(chainId);
+  }
+
   isChainExhausted(chainId: string): boolean {
     return this.exhaustedChains.has(chainId);
   }
 
-  /** Clear exhausted state and handled set — called when settings change. */
+  /** Clear exhausted state — called when settings change. */
   clearExhaustedChains(): void {
     this.exhaustedChains.clear();
-  }
-
-  clearHandled(): void {
-    this.handled.clear();
   }
 
   recordSession(agentId: string, health: SessionHealth): void {
@@ -110,6 +140,10 @@ export class ContinuityState {
 
   session(agentId: string): SessionHealth | null {
     return this.sessions.get(agentId) ?? null;
+  }
+
+  clearSession(agentId: string): void {
+    this.sessions.delete(agentId);
   }
 
   recordSessionFailure(agentId: string, ttlMs = SESSION_FAILURE_TTL_MS): void {
@@ -164,6 +198,88 @@ export class ContinuityState {
       return { phase: "idle", result: null };
     }
     return { phase: record.phase, result: record.result };
+  }
+
+  /** Records an automatic `/compact` attempt for retry backoff checks. */
+  recordAutoCompact(agentId: string, userTurns: number): void {
+    this.autoCompacts.set(agentId, { at: this.now(), userTurns });
+  }
+
+  getAutoCompact(agentId: string): AutoCompactAttempt | null {
+    return this.autoCompacts.get(agentId) ?? null;
+  }
+
+  clearAutoCompact(agentId: string): void {
+    this.autoCompacts.delete(agentId);
+  }
+
+  /** Clear auto-compact backoff state — called when settings change. */
+  clearAutoCompacts(): void {
+    this.autoCompacts.clear();
+  }
+
+  startActiveCompact(agentId: string, record: ActiveCompaction): void {
+    this.activeCompacts.set(agentId, record);
+  }
+
+  getActiveCompact(agentId: string): ActiveCompaction | null {
+    return this.activeCompacts.get(agentId) ?? null;
+  }
+
+  bindActiveCompactTurn(agentId: string, turnId: string | null): void {
+    if (!turnId) return;
+    const active = this.activeCompacts.get(agentId);
+    if (active && active.turnId === null) {
+      active.turnId = turnId;
+    }
+  }
+
+  setActiveCompactInitialWrite(agentId: string, rowId: string, write: Promise<void>): void {
+    const active = this.activeCompacts.get(agentId);
+    if (active && active.rowId === rowId) {
+      active.initialWrite = write;
+    }
+  }
+
+  takeActiveCompactForTurn(agentId: string, turnId: string | null): ActiveCompaction | null {
+    const active = this.activeCompacts.get(agentId);
+    if (!active) return null;
+    if (active.turnId === null || turnId === null || active.turnId === turnId) {
+      this.activeCompacts.delete(agentId);
+      return active;
+    }
+    if (this.now() - active.startedAtMs > COMPACT_ACTIVE_STALE_MS) {
+      this.activeCompacts.delete(agentId);
+      return null;
+    }
+    return null;
+  }
+
+  clearActiveCompact(agentId: string, rowId?: string): void {
+    if (rowId === undefined) {
+      this.activeCompacts.delete(agentId);
+      return;
+    }
+    const active = this.activeCompacts.get(agentId);
+    if (active && active.rowId === rowId) {
+      this.activeCompacts.delete(agentId);
+    }
+  }
+
+  markTurnCompleted(turnId: string | null): void {
+    if (!turnId) return;
+    this.completedTurns.delete(turnId);
+    if (this.completedTurns.size >= MAX_COMPLETED_TURNS) {
+      const oldest = this.completedTurns.values().next().value;
+      if (oldest !== undefined) {
+        this.completedTurns.delete(oldest);
+      }
+    }
+    this.completedTurns.add(turnId);
+  }
+
+  wasTurnCompleted(turnId: string | null): boolean {
+    return turnId !== null && this.completedTurns.has(turnId);
   }
 }
 

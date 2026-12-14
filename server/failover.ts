@@ -1,3 +1,12 @@
+import {
+  antigravityQuotaGroup,
+  configuredQuotaGroup,
+  fallbackTargetKey,
+  isCurrentFallbackTarget,
+  isAntigravity,
+} from "../shared/fallback-target";
+import { modelIdOf, summarizeQuota, type UsageProvider } from "../shared/usage";
+import { switchInPlace, type NativeSwitch } from "./native-switch";
 import type { PaseoApi } from "./paseo-api";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import {
@@ -22,6 +31,7 @@ export interface FailedAgent {
   id: string;
   workspaceId: string | null;
   provider: string;
+  model?: string | null;
   cwd: string;
   title: string | null;
 }
@@ -37,14 +47,14 @@ export interface FailoverRequest {
   targetProvider?: string;
   /**
    * Manual only. Stay on the current provider and keep its model / mode / thinking level.
-   * Ignored unless `reason` is `manual`, so automatic failover cannot loop on one provider.
+   * Ignored unless `reason` is `manual`, so automatic failover cannot retry the current quota group.
    */
   sameProvider?: boolean;
   handoff?: "inline" | "file";
 }
 
 /**
- * Automatic quota / rate-limit failover must never stay on the current provider.
+ * Automatic failover can move to another quota group within the same provider.
  * A manual compact may, either via `sameProvider` or by targeting the current provider.
  */
 export function allowsSameProvider(input: {
@@ -56,7 +66,8 @@ export function allowsSameProvider(input: {
   if (input.reason !== "manual") return false;
   if (input.sameProvider === true) return true;
   if (!input.targetProvider) return false;
-  return providerIdOf(input.targetProvider) === providerIdOf(input.currentProvider);
+  return !modelIdOf(input.targetProvider) &&
+    providerIdOf(input.targetProvider) === providerIdOf(input.currentProvider);
 }
 
 /**
@@ -71,11 +82,6 @@ export function failoverBlockedByShortChain(
   if (sameProvider) return false;
   if (targetProvider && targetProvider.trim().length > 0) return false;
   return chainLength < 2;
-}
-
-/** Same-model compacts stay repeatable; cross-provider failover claims the source once. */
-export function shouldClaimSourceAgent(status: string, sameProvider: boolean): boolean {
-  return status === "created" && !sameProvider;
 }
 
 export type FailoverResult =
@@ -93,37 +99,44 @@ interface ResolvedTarget {
 const TAIL_BUDGET_WITH_SUMMARY = 28_000;
 let manualNonce = 0;
 
-const log = (...args: unknown[]) => console.log("[continuity-plus]", ...args);
+const log = (...args: unknown[]) => console.log("[continuity-pro]", ...args);
 
 export async function runFailover(
   paseo: PaseoApi,
   settings: ContinuitySettings,
   state: ContinuityState,
   request: FailoverRequest,
+  nativeSwitch: NativeSwitch = switchInPlace,
 ): Promise<FailoverResult> {
   const { agent, reason } = request;
   const fromProvider = providerIdOf(agent.provider);
-  const card = cardWriter(paseo, agent.id, {
-    reason,
-    evidence: request.evidence,
-    fromProvider,
-  });
-
-  if (reason !== "manual") {
-    const minutes =
-      reason === "quota" ? settings.cooldownMinutes.quota : settings.cooldownMinutes.rateLimit;
-    state.coolDown(fromProvider, request.resetAt ?? Date.now() + minutes * 60_000);
-  }
-
   const oldHandle = paseo.agents.ref(agent.id);
   const refreshed = await oldHandle.refresh().catch((error: unknown) => {
     log("could not refresh failed agent", agent.id, errorText(error));
     return null;
   });
+  const sourceModel = modelIdOf(agent.provider, agent.model ?? refreshed?.agent.model);
+  const sourceTarget = fallbackTargetKey(agent.provider, sourceModel);
+  const card = cardWriter(paseo, agent.id, {
+    reason,
+    evidence: request.evidence,
+    fromProvider: sourceTarget,
+  });
+  if (reason !== "manual") {
+    const minutes =
+      reason === "quota" ? settings.cooldownMinutes.quota : settings.cooldownMinutes.rateLimit;
+    state.coolDown(sourceTarget, request.resetAt ?? Date.now() + minutes * 60_000);
+  }
+
   const labels = refreshed?.agent.labels ?? {};
-  const position = chainPositionFromLabels(agent.id, labels);
-  const isSuccessor = Boolean(labels[LABEL.chainId]);
-  const madeProgress = !isSuccessor || userMessages(request.timeline).length > 1;
+  const recorded = state.automaticSwitches.get(agent.id);
+  const tracked = recorded?.provider === fromProvider && recorded.model === sourceModel ? recorded : undefined;
+  if (recorded && !tracked) state.automaticSwitches.delete(agent.id);
+  const position = tracked?.position ?? chainPositionFromLabels(agent.id, labels);
+  const userTurns = userMessages(request.timeline).length;
+  const madeProgress = tracked
+    ? userTurns > tracked.userTurns + 1
+    : !labels[LABEL.chainId] || userTurns > 1;
   const same = allowsSameProvider({
     reason,
     sameProvider: request.sameProvider,
@@ -135,12 +148,13 @@ export async function runFailover(
   // A same-model compact is not a failover hop, so it also skips the circuit breaker.
   if (reason === "manual") {
     state.clearExhaustedChains();
+    state.automaticSwitches.delete(agent.id);
   } else if (state.isChainExhausted(position.chainId)) {
     log("chain already exhausted, skipping auto-failover", position.chainId);
     return {
       status: "exhausted",
       newAgentId: null,
-      message: "All providers in the chain have been tried. Add a new provider to your Fallback chain and use /continuity-plus or the composer pill to retry.",
+      message: "All providers in the chain have been tried. Add a new provider to your Fallback chain and use /continuity-pro or the composer pill to retry.",
     };
   }
 
@@ -161,9 +175,10 @@ export async function runFailover(
     }
   }
 
+  const usage = reason === "manual" ? [] : (await paseo.providers.listUsage().catch(() => null))?.providers ?? [];
   const target = same
     ? await resolveSameProvider(paseo, settings, agent, refreshed?.agent ?? null)
-    : await resolveTarget(paseo, settings, state, agent, request.targetProvider);
+    : await resolveTarget(paseo, settings, state, { ...agent, model: sourceModel }, request.targetProvider, { usage });
   if (!target) {
     const message = same
       ? "Could not open a new chat on the current model (no selectable model was found)."
@@ -173,7 +188,46 @@ export async function runFailover(
     return { status: same ? "failed" : "exhausted", newAgentId: null, message };
   }
 
-  await card({ status: "creating", toProvider: target.provider });
+  const targetKey = fallbackTargetKey(target.provider, target.model);
+  await card({ status: "creating", toProvider: targetKey });
+
+  if (!same) {
+    const live = await oldHandle.refresh().catch(() => null);
+    if (!live || !canSwitchAgent(live.agent) ||
+      providerIdOf(live.agent.provider ?? agent.provider) !== fromProvider ||
+      (live.agent.model != null && sourceModel !== live.agent.model)) {
+      const message = "The agent is busy or its model changed. Try switching after the active turn.";
+      await card({ status: "failed", toProvider: targetKey, detail: message });
+      return { status: "skipped", newAgentId: null, message };
+    }
+    try {
+      await nativeSwitch({
+        agentId: agent.id,
+        currentProvider: fromProvider,
+        ...target,
+        prompt: reason === "manual"
+          ? "Continue from the conversation so far. If no work is pending, wait for my next instruction."
+          : "The previous turn hit a provider limit. Continue the unfinished task from the conversation so far.",
+        resumeOnSameProvider: reason !== "manual",
+      });
+      if (reason !== "manual") {
+        state.recordFailover();
+        state.automaticSwitches.set(agent.id, {
+          provider: target.provider,
+          model: target.model,
+          position: { ...position, sequence: position.sequence + 1, consecutive: nextConsecutive(position, madeProgress) },
+          userTurns,
+        });
+      }
+      const message = `Switched to ${target.provider}/${target.model} in this chat.`;
+      await card({ status: "created", toProvider: targetKey, detail: message });
+      return { status: "created", newAgentId: agent.id, message };
+    } catch (error) {
+      const message = `Could not switch to ${target.provider}/${target.model}: ${errorText(error)}`;
+      await card({ status: "failed", toProvider: targetKey, detail: message });
+      return { status: "failed", newAgentId: null, message };
+    }
+  }
 
   const budget =
     settings.contextMode === "full" ? settings.budgets.fullChars : settings.budgets.automaticChars;
@@ -222,9 +276,6 @@ export async function runFailover(
     fallbackText: userMessages(request.timeline)[0] ?? "",
     badges: settings.titleBadges,
   });
-  // Same-model compact does not consume the failover switch budget.
-  const sequence = same ? position.sequence : position.sequence + 1;
-  const consecutive = same ? 0 : nextConsecutive(position, madeProgress);
 
   try {
     const workspace = agent.workspaceId
@@ -234,8 +285,8 @@ export async function runFailover(
       // Manual repeats must not collapse onto the first successor.
       idempotencyKey:
         reason === "manual"
-          ? `continuity-plus:${agent.id}:manual:${Date.now()}:${(manualNonce += 1)}`
-          : `continuity-plus:${agent.id}:${request.turnId ?? "auto"}`,
+          ? `continuity-pro:${agent.id}:manual:${Date.now()}:${(manualNonce += 1)}`
+          : `continuity-pro:${agent.id}:${request.turnId ?? "auto"}`,
       config: {
         provider: `${target.provider}/${target.model}`,
         ...(target.modeId ? { modeId: target.modeId } : {}),
@@ -247,15 +298,14 @@ export async function runFailover(
         [LABEL.chainId]: position.chainId,
         [LABEL.previousAgentId]: agent.id,
         [LABEL.provider]: target.provider,
-        [LABEL.sequence]: String(sequence),
-        [LABEL.consecutive]: String(consecutive),
+        [LABEL.sequence]: String(position.sequence),
+        [LABEL.consecutive]: "0",
         [LABEL.reason]: reason,
       },
     });
-    if (!same) state.recordFailover();
     await card({
       status: "created",
-      toProvider: target.provider,
+      toProvider: targetKey,
       toAgentId: created.id,
       toTitle: title,
     });
@@ -268,7 +318,7 @@ export async function runFailover(
   } catch (error) {
     const message = `Could not create the ${target.provider} agent: ${errorText(error)}`;
     log(message);
-    await card({ status: "failed", toProvider: target.provider, detail: message });
+    await card({ status: "failed", toProvider: targetKey, detail: message });
     return { status: "failed", newAgentId: null, message };
   }
 }
@@ -312,11 +362,15 @@ async function resolveSameProvider(
   });
   const entries = (catalog?.entries ?? []) as CatalogEntry[];
   const info = entries.find((entry) => providerIdOf(entry.provider ?? "") === provider);
-  const models = info?.models?.filter((model) => model.isSelectable !== false && model.id) ?? [];
-  const chainEntry = settings.chain.find((entry) => providerIdOf(entry.provider) === provider);
+  const models = selectableModels(info);
+  const liveModel = modelIdOf(agent.provider, snapshot?.model ?? agent.model);
+  const current = fallbackTargetKey(agent.provider, liveModel);
+  const chainEntry =
+    settings.chain.find((entry) => fallbackTargetKey(entry.provider, entry.model) === current) ??
+    settings.chain.find((entry) => isCurrentFallbackTarget(current, fallbackTargetKey(entry.provider, entry.model))) ??
+    settings.chain.find((entry) => current !== provider && entry.provider === provider && !entry.model);
   const model =
-    nonEmpty(snapshot?.model) ??
-    modelFromProviderField(agent.provider) ??
+    liveModel ??
     chainEntry?.model ??
     models.find((candidate) => candidate.isDefault)?.id ??
     models[0]?.id ??
@@ -350,61 +404,95 @@ function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-function modelFromProviderField(provider: string): string | null {
-  const slash = provider.indexOf("/");
-  if (slash === -1) return null;
-  const model = provider.slice(slash + 1).trim();
-  return model.length > 0 ? model : null;
-}
-
 async function resolveTarget(
   paseo: PaseoApi,
   settings: ContinuitySettings,
   state: ContinuityState,
   agent: FailedAgent,
   forcedProvider?: string,
+  options: { usage: readonly UsageProvider[]; recovery?: boolean } = { usage: [] },
 ): Promise<ResolvedTarget | null> {
   const snapshot = await paseo.providers.snapshot({ cwd: agent.cwd }).catch((error: unknown) => {
     log("provider snapshot failed", errorText(error));
     return null;
   });
   const rawEntries = (snapshot?.entries ?? []) as CatalogEntry[];
-  const entries = new Map(rawEntries.map((entry) => [entry.provider, entry]));
+  const entries = new Map(rawEntries.map((entry) => [providerIdOf(entry.provider ?? ""), entry]));
+  const defaults = settings.chain.map((entry) => {
+    if (modelIdOf(entry.provider, entry.model)) return entry;
+    const provider = providerIdOf(entry.provider);
+    // A lone legacy default still represents its provider. In a multi-model
+    // chain the default is a concrete candidate alongside the explicit models.
+    if (!isAntigravity(provider) && !settings.chain.some(
+      candidate => candidate !== entry && providerIdOf(candidate.provider) === provider,
+    )) return entry;
+    const models = selectableModels(entries.get(provider));
+    return { ...entry, model: defaultModel(models) };
+  });
+  const forcedTarget = forcedProvider ? fallbackTargetKey(forcedProvider) : null;
+  const forcedGroup = forcedProvider ? configuredQuotaGroup(forcedProvider) : null;
+  const chain = forcedProvider
+    ? [
+        defaults.find((entry) => {
+          const entryTarget = fallbackTargetKey(entry.provider, entry.model);
+          if (entryTarget === forcedTarget) return true;
+          if (forcedGroup) {
+            const entryGroup =
+              configuredQuotaGroup(entry.provider) ??
+              antigravityQuotaGroup(modelIdOf(entry.provider, entry.model));
+            return isAntigravity(entry.provider) && entryGroup === forcedGroup;
+          }
+          return !modelIdOf(forcedProvider) && providerIdOf(entry.provider) === providerIdOf(forcedProvider);
+        }) ?? {
+          provider: forcedProvider,
+          model: null,
+          modeId: null,
+          thinkingOptionId: null,
+        },
+      ]
+    : defaults;
+  const current = fallbackTargetKey(agent.provider, agent.model);
+  const currentIndex = chain.findIndex((entry) =>
+    isCurrentFallbackTarget(current, fallbackTargetKey(entry.provider, entry.model)),
+  );
+  const candidates = options.recovery ? chain.slice(0, currentIndex < 0 ? undefined : currentIndex) : chain;
   const rejected = new Set<string>();
 
   for (;;) {
-    const forcedId = forcedProvider ? providerIdOf(forcedProvider) : null;
     const entry = pickNextEntry({
       currentProvider: agent.provider,
-      chain: forcedId
-        ? [
-            settings.chain.find((candidate) => providerIdOf(candidate.provider) === forcedId) ?? {
-              provider: forcedId,
-              model: null,
-              modeId: null,
-              thinkingOptionId: null,
-            },
-          ]
-        : settings.chain,
-      isCoolingDown: (provider) => !forcedId && state.isCoolingDown(provider),
-      isAvailable: (provider) => {
-        if (rejected.has(provider)) return false;
-        const info = entries.get(provider);
-        // Without a snapshot we cannot tell; let creation fail visibly instead.
-        return snapshot === null || (info !== undefined && info.enabled !== false && info.status === "ready");
+      currentModel: agent.model,
+      chain: candidates,
+      isCoolingDown: (target) => !forcedProvider && state.isCoolingDown(target),
+      isAvailable: (target) => {
+        if (rejected.has(target)) return false;
+        const info = entries.get(providerIdOf(target));
+        // A requested failover can surface a switch error. Recovery requires a ready snapshot.
+        if (!snapshot) return !options.recovery;
+        return info !== undefined && info.enabled !== false && info.status === "ready";
       },
     });
-    if (!entry) {
-      return null;
-    }
+    if (!entry) return null;
+
     const provider = providerIdOf(entry.provider);
     const info = entries.get(provider);
-    const models = info?.models?.filter((model) => model.isSelectable !== false) ?? [];
-    const model =
-      entry.model ?? models.find((candidate) => candidate.isDefault)?.id ?? models[0]?.id ?? null;
-    if (!model) {
-      log("no model for fallback provider", provider);
-      rejected.add(provider);
+    const group = configuredQuotaGroup(entry.provider);
+    const models = selectableModels(info).filter(
+      (model) => !group || antigravityQuotaGroup(model.id) === group,
+    );
+    let preferredModel = group ? entry.model : modelIdOf(entry.provider, entry.model);
+    if (group && info?.models?.length) {
+      preferredModel = models.find((model) => model.id === preferredModel)?.id ?? null;
+    } else if (group && antigravityQuotaGroup(preferredModel) !== group) {
+      preferredModel = null;
+    }
+    const model = preferredModel ?? defaultModel(models);
+    const quota = model && !forcedProvider
+      ? summarizeQuota(options.usage, provider, model, models.flatMap((candidate) => candidate.id ?? []))
+      : null;
+    if (!model || quota?.remainingPct === 0 ||
+      (!forcedProvider && state.isCoolingDown(fallbackTargetKey(provider, model)))) {
+      rejected.add(fallbackTargetKey(entry.provider, entry.model));
       continue;
     }
     const modes = info?.modes ?? [];
@@ -420,6 +508,95 @@ async function resolveTarget(
       thinkingOptionId: entry.thinkingOptionId ?? undefined,
     };
   }
+}
+
+function canSwitchAgent(agent: { status?: string; activeTurn?: unknown; archivedAt?: unknown }): boolean {
+  return !agent.archivedAt && !agent.activeTurn &&
+    agent.status !== "running" && agent.status !== "initializing" && agent.status !== "closed";
+}
+
+/** Rechecks only chats that the plugin previously switched automatically. */
+export async function recoverPreferredTargets(
+  paseo: PaseoApi,
+  settings: ContinuitySettings,
+  state: ContinuityState,
+  isStopped: () => boolean,
+  nativeSwitch: NativeSwitch = switchInPlace,
+): Promise<void> {
+  if (isStopped() || !settings.enabled || state.automaticSwitches.size === 0) return;
+  const usage = await paseo.providers.listUsage().catch(() => null);
+  if (!usage) return;
+  for (const [agentId, tracked] of state.automaticSwitches) {
+    if (isStopped()) return;
+    if (state.isInFlight(agentId)) continue;
+    let locked = false;
+    try {
+      const handle = paseo.agents.ref(agentId);
+      const snapshot = await handle.refresh();
+      const agent = snapshot?.agent;
+      if (!agent || agent.archivedAt || agent.status === "closed" ||
+        providerIdOf(agent.provider) !== tracked.provider || agent.model !== tracked.model) {
+        if (state.automaticSwitches.get(agentId) === tracked && !state.isInFlight(agentId)) {
+          state.automaticSwitches.delete(agentId);
+        }
+        continue;
+      }
+      if (!canSwitchAgent(agent)) continue;
+      const current = fallbackTargetKey(agent.provider, agent.model);
+      const exactIndex = settings.chain.findIndex((entry) =>
+        fallbackTargetKey(entry.provider, entry.model) === current,
+      );
+      const configuredCurrentIndex = exactIndex >= 0
+        ? exactIndex
+        : settings.chain.findIndex((entry) =>
+            isCurrentFallbackTarget(current, fallbackTargetKey(entry.provider, entry.model)),
+          );
+      if (configuredCurrentIndex === 0) continue;
+      const higher = configuredCurrentIndex < 0 ? settings.chain : settings.chain.slice(0, configuredCurrentIndex);
+      const providers = [...new Set(higher
+        .filter((entry) => !state.isCoolingDown(fallbackTargetKey(entry.provider, entry.model)))
+        .map((entry) => providerIdOf(entry.provider)))];
+      if (providers.length === 0) continue;
+      await paseo.providers.refresh({ cwd: agent.cwd, providers }).catch(() => null);
+      const target = await resolveTarget(paseo, settings, state, agent, undefined, {
+        usage: usage.providers,
+        recovery: true,
+      });
+      if (!target || isStopped() || state.automaticSwitches.get(agentId) !== tracked) continue;
+      locked = state.startInFlight(agentId);
+      if (!locked) continue;
+
+      const live = (await handle.refresh())?.agent;
+      if (!live || !canSwitchAgent(live) || providerIdOf(live.provider) !== tracked.provider ||
+        live.model !== tracked.model || isStopped()) continue;
+      await nativeSwitch({
+        agentId,
+        currentProvider: tracked.provider,
+        ...target,
+        prompt: "The preferred provider has recovered. Use the prior conversation as context and wait for the next instruction.",
+        resumeOnSameProvider: false,
+      });
+      state.automaticSwitches.set(agentId, { ...tracked, provider: target.provider, model: target.model });
+      state.clearChainExhausted(tracked.position.chainId);
+      await cardWriter(paseo, agentId, {
+        reason: "recovered",
+        evidence: "",
+        fromProvider: fallbackTargetKey(tracked.provider, tracked.model),
+      })({ status: "created", toProvider: fallbackTargetKey(target.provider, target.model) });
+    } catch (error) {
+      log("could not restore the preferred provider", agentId, errorText(error));
+    } finally {
+      if (locked) state.finishInFlight(agentId);
+    }
+  }
+}
+
+function selectableModels(info: CatalogEntry | undefined): CatalogModel[] {
+  return info?.models?.filter((model) => model.isSelectable !== false && model.id) ?? [];
+}
+
+function defaultModel(models: CatalogModel[]): string | null {
+  return models.find((candidate) => candidate.isDefault)?.id ?? models[0]?.id ?? null;
 }
 
 function cardWriter(

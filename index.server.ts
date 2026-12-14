@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
+  compactNowRpc,
   failoverNowRpc,
   getFailoverStatusRpc,
   getSessionHealthRpc,
@@ -20,14 +21,23 @@ import {
   loadTimeline,
   runFailover,
   sessionHealthFromTimeline,
-  shouldClaimSourceAgent,
+  recoverPreferredTargets,
 } from "./server/failover";
 import { writeAutoCheckpoint } from "./server/checkpoint";
 import {
+  finalizeCompactionTurn,
+  maybeAutoCompact,
+  mergeCompactionCardIntoTimeline,
+  observeTypedCompactTurnBefore,
+  runManualCompact,
+} from "./server/auto-compact";
+import {
   appendShadowHealthLog,
   buildShadowHealthEntry,
+  healthFromLoaded,
   measureTimeline,
 } from "./server/session-health";
+import type { PaseoApi } from "./server/paseo-api";
 import { ContinuityState } from "./server/state";
 
 export default function contribute(server: PluginServerContext) {
@@ -35,20 +45,43 @@ export default function contribute(server: PluginServerContext) {
   const state = new ContinuityState();
   let settings: ContinuitySettings = DEFAULT_SETTINGS;
   let stopped = false;
+  let recoveryPaseo: PaseoApi | null = null;
+  let checkingRecovery = false;
+  const recoveryTimer = setInterval(() => {
+    if (!recoveryPaseo || checkingRecovery) return;
+    checkingRecovery = true;
+    void recoverPreferredTargets(recoveryPaseo, settings, state, () => stopped || !settings.enabled)
+      .catch((error: unknown) => console.error("[continuity-pro] recovery check failed", errorText(error)))
+      .finally(() => { checkingRecovery = false; });
+  }, 60_000);
 
   void settingsHandle.read().then((current) => {
     if (current.status === "ready") {
       settings = current.values;
     } else {
-      console.error("[continuity-plus] settings invalid, using defaults:", current.error);
+      console.error("[continuity-pro] settings invalid, using defaults:", current.error);
     }
   });
   const unsubscribe = settingsHandle.subscribe((next) => {
     if (next.status === "ready") {
       settings = next.values;
       state.clearExhaustedChains();
-      state.clearHandled();
+      state.clearAutoCompacts();
     }
+  });
+
+  const removeTurnBeforeHook = server.addHook("agent.turn.before", async (event, { paseo }) => {
+    if (stopped) return;
+    const isSubagent = event.agent.parentAgentId !== null;
+    if (isSubagent && !settings.includeSubagents) return;
+
+    void observeTypedCompactTurnBefore(paseo, state, {
+      agent: event.agent,
+      turnId: event.turnId,
+      isStopped: () => stopped,
+    }).catch((error: unknown) => {
+      console.error("[continuity-pro] turn.before compact check failed", event.agent.id, errorText(error));
+    });
   });
 
   const removeTurnHook = server.addHook("agent.turn.after", async (event, { paseo }) => {
@@ -58,6 +91,7 @@ export default function contribute(server: PluginServerContext) {
 
     // Detached: loading full timeline and agent creation can outlast hook limits.
     void (async () => {
+      const prevCachedHealth = state.session(event.agent.id);
       const eventUsage = extractContextUsage((event.agent as { lastUsage?: unknown }).lastUsage);
       const [loaded, refreshedUsage] = await Promise.all([
         loadTimeline(paseo, event.agent.id),
@@ -66,14 +100,24 @@ export default function contribute(server: PluginServerContext) {
           : fetchAgentContextUsage(paseo, event.agent.id),
       ]);
       const timeline = loaded.items;
-      const measured = measureTimeline(timeline);
+      const compactFinalized = await finalizeCompactionTurn(paseo, state, {
+        agent: event.agent,
+        turnId: event.turnId,
+        outcome: event.outcome,
+        timeline,
+      });
+      const effectiveTimeline = mergeCompactionCardIntoTimeline(
+        timeline,
+        compactFinalized?.cardItem ?? null,
+      );
+      const measured = measureTimeline(effectiveTimeline);
       const effectiveUsage = eventUsage.contextTokens !== null ? eventUsage : refreshedUsage;
-      if (timeline.length > 0 || effectiveUsage.contextTokens !== null) {
-        const base: SessionHealth = {
-          lastTurnEndedAt: Date.now(),
-          ...measured,
-        };
-        state.recordSession(event.agent.id, overlayContextUsage(base, effectiveUsage) ?? base);
+      let health: SessionHealth | null = null;
+      if (effectiveTimeline.length > 0 || effectiveUsage.contextTokens !== null) {
+        health = healthFromLoaded(effectiveTimeline, Date.now(), effectiveUsage, {
+          preCompactTokens: compactFinalized?.preTokens ?? prevCachedHealth?.contextTokens ?? null,
+        });
+        state.recordSession(event.agent.id, health);
       }
       if (
         process.env.PASEO_CONTINUITY_DEBUG_SHADOW === "1" &&
@@ -82,7 +126,7 @@ export default function contribute(server: PluginServerContext) {
       ) {
         try {
           const shadow = buildShadowHealthEntry(event.agent.id, timeline);
-          console.log("[continuity-plus] health shadow", {
+          console.log("[continuity-pro] health shadow", {
             agentId: shadow.agentId,
             turns: shadow.turnCount,
             legacyChars: shadow.legacyChars,
@@ -94,10 +138,10 @@ export default function contribute(server: PluginServerContext) {
           });
           await appendShadowHealthLog(event.agent.cwd, shadow);
         } catch (error: unknown) {
-          console.error("[continuity-plus] shadow health log failed", event.agent.id, errorText(error));
+          console.error("[continuity-pro] shadow health log failed", event.agent.id, errorText(error));
         }
       }
-      if (settings.autoCheckpoint) {
+      if (settings.autoCheckpoint && compactFinalized === null) {
         try {
           const res = await writeAutoCheckpoint({
             agentId: event.agent.id,
@@ -109,56 +153,68 @@ export default function contribute(server: PluginServerContext) {
             timeline,
           });
           if (res.written) {
-            console.log("[continuity-plus] checkpoint saved", {
+            console.log("[continuity-pro] checkpoint saved", {
               agentId: event.agent.id,
               turns: measured.turnCount,
               path: res.checkpointPath,
             });
           }
         } catch (error: unknown) {
-          console.error("[continuity-plus] auto checkpoint failed", event.agent.id, errorText(error));
+          console.error("[continuity-pro] auto checkpoint failed", event.agent.id, errorText(error));
         }
       }
 
-      if (stopped || !settings.enabled || settings.chain.length < 2) return;
-      if (event.outcome.kind === "canceled") return;
-      if (state.isHandled(event.agent.id) || state.isInFlight(event.agent.id)) return;
+      if (stopped) return;
 
-      const classification = classifyTurn(event.outcome, timeline, settings.triggers);
-      if (!classification) return;
-      if (!state.startInFlight(event.agent.id)) return;
+      const classification =
+        event.outcome.kind === "canceled"
+          ? null
+          : classifyTurn(event.outcome, timeline, settings.triggers);
 
-      console.log("[continuity-plus] failover triggered", {
-        agentId: event.agent.id,
-        provider: event.agent.provider,
-        class: classification.class,
-        evidence: classification.evidence,
-      });
-
-      try {
-        const result = await runFailover(paseo, settings, state, {
-          agent: event.agent,
-          turnId: event.turnId,
-          timeline,
-          reason: classification.class,
+      if (
+        settings.enabled &&
+        settings.chain.length >= 2 &&
+        classification &&
+        !state.isInFlight(event.agent.id) &&
+        state.startInFlight(event.agent.id)
+      ) {
+        console.log("[continuity-pro] failover triggered", {
+          agentId: event.agent.id,
+          provider: event.agent.provider,
+          class: classification.class,
           evidence: classification.evidence,
-          ...(classification.resetAt === undefined ? {} : { resetAt: classification.resetAt }),
         });
-        if (result.status === "created") {
-          state.claim(event.agent.id);
-        } else {
-          // If failover did not create a successor (exhausted, halted, failed),
-          // release so the user can retry once they configure new providers.
-          state.release(event.agent.id);
+
+        try {
+          const result = await runFailover(paseo, settings, state, {
+            agent: event.agent,
+            turnId: event.turnId,
+            timeline,
+            reason: classification.class,
+            evidence: classification.evidence,
+            ...(classification.resetAt === undefined ? {} : { resetAt: classification.resetAt }),
+          });
+          if (result.status === "created") recoveryPaseo = paseo;
+        } catch (error: unknown) {
+          console.error("[continuity-pro] failover crashed", event.agent.id, errorText(error));
+        } finally {
+          state.finishInFlight(event.agent.id);
         }
-      } catch (error: unknown) {
-        state.release(event.agent.id);
-        console.error("[continuity-plus] failover crashed", event.agent.id, errorText(error));
-      } finally {
-        state.finishInFlight(event.agent.id);
+        return;
+      }
+
+      if (settings.autoCompact) {
+        await maybeAutoCompact(paseo, settings, state, {
+          agent: event.agent,
+          outcome: event.outcome,
+          timeline,
+          health,
+          classification,
+          isStopped: () => stopped,
+        });
       }
     })().catch((error: unknown) => {
-      console.error("[continuity-plus] turn.after processing failed", event.agent.id, errorText(error));
+      console.error("[continuity-pro] turn.after processing failed", event.agent.id, errorText(error));
     });
   });
 
@@ -166,34 +222,35 @@ export default function contribute(server: PluginServerContext) {
     return settings;
   });
 
-  server.handle(
-    getSessionHealthRpc,
-    async ({ agentId, allowFallback }, { paseo }): Promise<SessionHealth | null> => {
-      const cached = state.session(agentId);
-      if (cached) {
-        if (allowFallback === false) return cached;
-        const freshUsage = await fetchAgentContextUsage(paseo, agentId);
-        const merged = overlayContextUsage(cached, freshUsage) ?? cached;
-        if (merged !== cached) state.recordSession(agentId, merged);
-        return merged;
-      }
-      if (allowFallback === false) return null;
-      if (state.isSessionFailed(agentId)) return null;
-      try {
-        const [loaded, usage] = await Promise.all([
-          loadTimeline(paseo, agentId),
-          fetchAgentContextUsage(paseo, agentId),
-        ]);
-        const health = sessionHealthFromTimeline(loaded, usage);
-        state.recordSession(agentId, health);
-        return health;
-      } catch (error) {
-        state.recordSessionFailure(agentId);
-        console.error("[continuity-plus] session health fallback failed", agentId, errorText(error));
-        return null;
-      }
-    },
-  );
+  server.handle(getSessionHealthRpc, async ({ agentId, allowFallback }, { paseo }): Promise<SessionHealth | null> => {
+    const cached = state.session(agentId);
+    if (cached) {
+      if (allowFallback === false || cached.compactStatus === "compacting") return cached;
+      const freshUsage = await fetchAgentContextUsage(paseo, agentId);
+      const merged = overlayContextUsage(cached, freshUsage) ?? cached;
+      if (merged !== cached) state.recordSession(agentId, merged);
+      return merged;
+    }
+    if (allowFallback === false) return null;
+    if (state.isSessionFailed(agentId)) return null;
+    try {
+      const [loaded, usage] = await Promise.all([
+        loadTimeline(paseo, agentId),
+        fetchAgentContextUsage(paseo, agentId),
+      ]);
+      const health = sessionHealthFromTimeline(loaded, usage);
+      state.recordSession(agentId, health);
+      return health;
+    } catch (error) {
+      state.recordSessionFailure(agentId);
+      console.error("[continuity-pro] session health fallback failed", agentId, errorText(error));
+      return null;
+    }
+  });
+
+  server.handle(compactNowRpc, async ({ agentId, locale }, { paseo }) => {
+    return runManualCompact(paseo, state, { agentId, locale });
+  });
 
   server.handle(getFailoverStatusRpc, async ({ agentId }): Promise<FailoverStatus> => {
     return state.getManualJob(agentId);
@@ -238,6 +295,7 @@ export default function contribute(server: PluginServerContext) {
               id: agent.id,
               workspaceId: agent.workspaceId ?? null,
               provider: agent.provider,
+              model: agent.model,
               cwd: agent.cwd,
               title: agent.title,
             },
@@ -249,13 +307,10 @@ export default function contribute(server: PluginServerContext) {
             ...(targetProvider ? { targetProvider } : {}),
             ...(handoff ? { handoff } : {}),
           });
-          if (shouldClaimSourceAgent(result.status, same)) {
-            state.claim(agentId);
-          }
           state.finishManualJob(agentId, result);
         } catch (error: unknown) {
           const message = errorText(error);
-          console.error("[continuity-plus] manual failover crashed", agentId, message);
+          console.error("[continuity-pro] manual failover crashed", agentId, message);
           state.finishManualJob(agentId, { status: "failed", newAgentId: null, message });
         } finally {
           state.finishInFlight(agentId);
@@ -277,6 +332,8 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     stopped = true;
+    clearInterval(recoveryTimer);
+    removeTurnBeforeHook();
     removeTurnHook();
     unsubscribe();
   };

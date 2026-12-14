@@ -1,16 +1,17 @@
-/** Label keys stamped on every agent created by Continuity Plus. */
+/** Label keys stamped on every agent created by Continuity Pro. */
 export const LABEL = {
-  chainId: "continuity-plus.chainId",
-  previousAgentId: "continuity-plus.previousAgentId",
-  provider: "continuity-plus.provider",
-  sequence: "continuity-plus.sequence",
-  consecutive: "continuity-plus.consecutive",
-  reason: "continuity-plus.reason",
+  chainId: "continuity-pro.chainId",
+  previousAgentId: "continuity-pro.previousAgentId",
+  provider: "continuity-pro.provider",
+  sequence: "continuity-pro.sequence",
+  consecutive: "continuity-pro.consecutive",
+  reason: "continuity-pro.reason",
 } as const;
 
 const PROVIDER_BADGES: Record<string, { badge: string; label: string }> = {
   codex: { badge: "●", label: "Codex" },
   claude: { badge: "◆", label: "Claude" },
+  antigravity: { badge: "✦", label: "Antigravity" },
   "antigravity-cli": { badge: "✦", label: "Gemini" },
   gemini: { badge: "✦", label: "Gemini" },
   opencode: { badge: "▲", label: "OpenCode" },

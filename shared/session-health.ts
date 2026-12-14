@@ -3,6 +3,26 @@ import { t, type Locale } from "./i18n";
 
 export const CHARS_PER_TOKEN = 3.5;
 export const DEFAULT_CRITICAL_TOKENS = 250_000;
+export const STALE_POST_COMPACT_RATIO = 0.7;
+export const STALE_POST_COMPACT_FALLBACK_TOKENS = 100_000;
+
+/** Returns true when host-reported tokens still look like stale pre-compaction occupancy. */
+export function isStalePostCompactTokens(
+  candidateTokens: number | null | undefined,
+  preTokens?: number | null,
+): boolean {
+  if (
+    candidateTokens == null ||
+    !Number.isFinite(candidateTokens) ||
+    candidateTokens < 0
+  ) {
+    return false;
+  }
+  if (preTokens != null && Number.isFinite(preTokens) && preTokens > 0) {
+    return candidateTokens >= Math.round(preTokens * STALE_POST_COMPACT_RATIO);
+  }
+  return candidateTokens >= STALE_POST_COMPACT_FALLBACK_TOKENS;
+}
 
 /** Thresholds copied from settings. Extra settings fields are ignored. */
 export interface SessionThresholds {
@@ -74,11 +94,37 @@ export function overlayContextUsage(
       ...(hasMax ? { contextMaxTokens: Math.round(usage!.contextMaxTokens as number) } : {}),
     };
   }
+  if (health.compactStatus === "awaiting_sync") {
+    if (hasUsed) {
+      if (isStalePostCompactTokens(usage!.contextTokens, health.staleContextTokens)) {
+        return {
+          ...health,
+          contextTokens: null,
+          ...(hasMax ? { contextMaxTokens: Math.round(usage!.contextMaxTokens as number) } : {}),
+          compactStatus: "awaiting_sync",
+          staleContextTokens: health.staleContextTokens ?? null,
+        };
+      }
+      return {
+        ...health,
+        contextTokens: Math.round(usage!.contextTokens as number),
+        ...(hasMax ? { contextMaxTokens: Math.round(usage!.contextMaxTokens as number) } : {}),
+        compactStatus: undefined,
+        staleContextTokens: null,
+      };
+    }
+    if (!hasMax) return health;
+    return {
+      ...health,
+      contextMaxTokens: Math.round(usage!.contextMaxTokens as number),
+    };
+  }
   if (!hasUsed && !hasMax) return health;
   return {
     ...health,
     ...(hasUsed ? { contextTokens: Math.round(usage!.contextTokens as number) } : {}),
     ...(hasMax ? { contextMaxTokens: Math.round(usage!.contextMaxTokens as number) } : {}),
+    ...(health.compactStatus === "compacting" ? { compactStatus: "compacting" as const } : {}),
   };
 }
 
@@ -121,6 +167,9 @@ export function sessionWarning(
   thresholds: SessionThresholds,
   now: number,
 ): SessionWarning {
+  if (health.compactStatus === "compacting" || health.compactStatus === "awaiting_sync") {
+    return { idle: false, turns: false, size: false, critical: false };
+  }
   const idleMinutes =
     health.lastTurnEndedAt === null ? 0 : (now - health.lastTurnEndedAt) / 60_000;
   const criticalThreshold = thresholds.warnCriticalTokens ?? DEFAULT_CRITICAL_TOKENS;
@@ -203,9 +252,15 @@ export function formatTokenCompact(tokens: number): string {
  * Uses exact Paseo host usage when available, falling back to estimated text otherwise.
  */
 export function formatContextTokens(
-  health: Pick<SessionHealth, "timelineChars" | "contextTokens" | "contextMaxTokens" | "compacted">,
+  health: Pick<
+    SessionHealth,
+    "timelineChars" | "contextTokens" | "contextMaxTokens" | "compacted" | "compactStatus"
+  >,
   locale: Locale = "en",
 ): string {
+  if (health.compactStatus === "awaiting_sync" && !hasExactContextTokens(health)) {
+    return t(locale, "health.compactedSync");
+  }
   if (hasExactContextTokens(health)) {
     const used = formatTokenCompact(health.contextTokens as number);
     const hasMax =

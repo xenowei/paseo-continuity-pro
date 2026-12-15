@@ -152,6 +152,45 @@ function selectWindowsForModel(
   return genericWindows;
 }
 
+const SUBPROVIDER_USAGE_IDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  opencode: new Set(["opencode-go"]),
+};
+
+function modelSubProvider(model: string | null): string | null {
+  if (!model) return null;
+  const slash = model.indexOf("/");
+  if (slash <= 0) return null;
+  const sub = model.slice(0, slash).trim().toLowerCase();
+  return sub.length > 0 ? sub : null;
+}
+
+function findByProviderId(
+  providers: readonly UsageProvider[],
+  targetId: string,
+): UsageProvider | undefined {
+  let fallback: UsageProvider | undefined;
+  for (const candidate of providers) {
+    if (providerIdOf(candidate.providerId) !== targetId) continue;
+    if (candidate.status === "available") return candidate;
+    fallback ??= candidate;
+  }
+  return fallback;
+}
+
+function findUsageReport(
+  providers: readonly UsageProvider[],
+  provider: string,
+  resolvedModel: string | null,
+): UsageProvider | undefined {
+  const id = providerIdOf(provider);
+  const sub = modelSubProvider(resolvedModel);
+  if (sub && Object.hasOwn(SUBPROVIDER_USAGE_IDS, id) && SUBPROVIDER_USAGE_IDS[id]?.has(sub)) {
+    const subReport = findByProviderId(providers, sub);
+    if (subReport) return subReport;
+  }
+  return findByProviderId(providers, id);
+}
+
 /** Returns the tightest quota window for a provider (scoped to `model` when known), or null when usage is unknown. */
 export function summarizeQuota(
   providers: readonly UsageProvider[],
@@ -159,11 +198,10 @@ export function summarizeQuota(
   model?: string | null,
   catalogModelIds: readonly string[] = [],
 ): QuotaSummary | null {
-  const id = providerIdOf(provider);
-  const report = providers.find((candidate) => providerIdOf(candidate.providerId) === id);
+  const resolvedModel = modelIdOf(provider, model);
+  const report = findUsageReport(providers, provider, resolvedModel);
   if (!report || report.status !== "available") return null;
 
-  const resolvedModel = modelIdOf(provider, model);
   const modelTokens = new Set(catalogModelIds.map((id) => id.toLowerCase()));
   const selected = resolvedModel?.toLowerCase();
   const matching = [];

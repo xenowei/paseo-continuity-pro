@@ -2,13 +2,13 @@
 
 > Forked and extended from [hibyezero/paseo-continuity-plus](https://github.com/hibyezero/paseo-continuity-plus) (MIT), which builds on [keefeere/paseo-continuity](https://github.com/keefeere/paseo-continuity) (MIT).
 
-Session-health guardrails, automatic & one-click in-place `/compact`, zero-cold-read same-model handoffs, automatic zero-token turn checkpoints, and same-tab failover & automatic recovery (with Antigravity quota detection and multi-model fallback chains) for [Paseo](https://paseo.sh).
+Session-health guardrails, automatic & one-click in-place `/compact`, zero-cold-read same-model handoffs, automatic zero-token turn checkpoints, and same-tab failover & automatic recovery (with Antigravity & OpenCode Go quota tracking and multi-model fallback chains) for [Paseo](https://paseo.sh).
 
 ## What's new in Continuity Pro (over Continuity Plus)
 
-1. **Antigravity quota detection & separate quota buckets**
+1. **Antigravity & OpenCode Go quota support**
 
-   Detects `Individual quota reached` warnings (across turn errors, notifications, and short assistant messages) and parses full reset countdowns (`Resets in XhYmZs`) into cooldown timers while keeping `Gemini` and `Claude / GPT` quota buckets isolated.
+   Detects `Individual quota reached` warnings (across turn errors, notifications, and short assistant messages) and parses full reset countdowns (`Resets in XhYmZs`) into cooldown timers while keeping `Gemini` and `Claude / GPT` quota buckets isolated. OpenCode models prefixed with `opencode-go/` automatically map to Paseo's `opencode-go` usage source for pill/popover quota display and 0%-quota failover skipping without leaking to unrelated `opencode/*` or `magpie/*` models.
 2. **Opt-in automatic in-place `/compact` & compaction timeline cards**
 
    Adds an opt-in `autoCompact` switch and `autoCompactTokens` threshold (default `250k` tokens) to run `/compact` automatically after an idle completed turn, guarded by active-turn, message-queue, error/compact-turn, and retry-backoff checks. Both automatic and manual `/compact` runs render `continuity-pro-compaction` timeline status cards (compacting, completed, interrupted, failed with one-click retry) and suppress stale high-watermark warnings right after compaction until host `lastUsage` updates.

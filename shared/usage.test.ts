@@ -152,6 +152,86 @@ describe("summarizeQuota", () => {
       resetsAt: "2026-12-07T16:55:33Z",
     });
   });
+
+  it("matches OpenCode Go usage reports for opencode-go/* models without leaking unrelated sources", () => {
+    const opencodeProviders: UsageProvider[] = [
+      {
+        providerId: "magpie",
+        status: "available",
+        windows: [{ id: "free", label: "Free models", remainingPct: 100 }],
+      },
+      {
+        providerId: "opencode-go",
+        status: "available",
+        windows: [
+          { id: "rolling", label: "Rolling", remainingPct: 98.26, resetsAt: "2026-12-15T07:45:30Z" },
+          { id: "weekly", label: "Weekly", remainingPct: 99.3, resetsAt: "2026-12-21T00:00:00Z" },
+          { id: "monthly", label: "Monthly", remainingPct: 99.65, resetsAt: "2027-01-15T02:33:43Z" },
+        ],
+      },
+    ];
+    const siblingModels = [
+      "opencode-go/deepseek-v4.1-flash",
+      "opencode-go/muse-ember-1.1-free",
+      "magpie/deepseek-chat",
+    ];
+
+    expect(summarizeQuota(opencodeProviders, "opencode", "opencode-go/deepseek-v4.1-flash")).toEqual({
+      remainingPct: 98.26,
+      windowLabel: "Rolling",
+      resetsAt: "2026-12-15T07:45:30Z",
+    });
+    expect(
+      summarizeQuota(
+        opencodeProviders,
+        "opencode/opencode-go/muse-ember-1.1-free",
+        "opencode-go/muse-ember-1.1-free",
+        siblingModels,
+      ),
+    ).toEqual({
+      remainingPct: 98.26,
+      windowLabel: "Rolling",
+      resetsAt: "2026-12-15T07:45:30Z",
+    });
+    expect(summarizeQuota(opencodeProviders, "opencode", "OPENCODE-GO/deepseek-v4.1-flash")).toEqual({
+      remainingPct: 98.26,
+      windowLabel: "Rolling",
+      resetsAt: "2026-12-15T07:45:30Z",
+    });
+
+    expect(summarizeQuota(opencodeProviders, "opencode", "opencode/big-pickle")).toBeNull();
+    expect(summarizeQuota(opencodeProviders, "opencode", "magpie/deepseek-chat")).toBeNull();
+    expect(summarizeQuota(opencodeProviders, "opencode")).toBeNull();
+  });
+
+  it("isolates errored or unavailable opencode-go reports and falls back to opencode when absent", () => {
+    const withError: UsageProvider[] = [
+      {
+        providerId: "opencode",
+        status: "available",
+        windows: [{ id: "5h", label: "5h", remainingPct: 55 }],
+      },
+      {
+        providerId: "opencode-go",
+        status: "error",
+        windows: [],
+      },
+    ];
+    expect(summarizeQuota(withError, "opencode", "opencode-go/deepseek-v4.1-flash")).toBeNull();
+
+    const opencodeOnly: UsageProvider[] = [
+      {
+        providerId: "opencode",
+        status: "available",
+        windows: [{ id: "5h", label: "5h", remainingPct: 55 }],
+      },
+    ];
+    expect(summarizeQuota(opencodeOnly, "opencode", "opencode-go/deepseek-v4.1-flash")).toEqual({
+      remainingPct: 55,
+      windowLabel: "5h",
+      resetsAt: null,
+    });
+  });
 });
 
 describe("isLowQuota", () => {

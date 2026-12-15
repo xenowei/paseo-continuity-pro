@@ -1,7 +1,7 @@
 {
   "id": "continuity-pro",
   "name": "Continuity Pro",
-  "description": "Idle cache-expiry warnings, automatic & one-click in-place /compact, zero-cold-read handoffs, automatic checkpoints, and same-tab failover & recovery (including Antigravity quota detection and multi-model chains) for Paseo agents.",
+  "description": "Idle cache-expiry warnings, automatic & one-click in-place /compact, zero-cold-read handoffs, automatic checkpoints, and same-tab failover & recovery (including Antigravity and OpenCode Go quota tracking, and multi-model chains) for Paseo agents.",
   "requirements": {
     "paseo": ">=0.21.0"
   },
@@ -11,7 +11,7 @@
   "translations": {
     "zh-CN": {
       "name": "Continuity Pro",
-      "description": "面向 Paseo 会话的冷缓存预警、自动与一键原地 /compact 压缩上下文、同模型零冷读开新窗继续、零 Token 进度快照，以及支持 Antigravity 配额识别与多模型链路的同标签自动切换与恢复。",
+      "description": "面向 Paseo 会话的冷缓存预警、自动与一键原地 /compact 压缩上下文、同模型零冷读开新窗继续、零 Token 进度快照，以及支持 Antigravity 与 OpenCode Go 配额识别及多模型链路的同标签自动切换与恢复。",
       "media": [
         "assets/popover-zh-CN.png",
         "assets/settings-zh-CN.png"

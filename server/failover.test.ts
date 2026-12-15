@@ -282,6 +282,69 @@ describe("multiple models in one fallback provider", () => {
     expect(state.isCoolingDown(`opencode/${models[3]}`)).toBe(false);
   });
 
+  it("skips exhausted opencode-go/* entries using the opencode-go usage report", async () => {
+    const cwd = await tempDir();
+    const goModels = ["opencode-go/deepseek-v4.1-flash", "opencode-go/muse-ember-1.1-free"];
+    const opencodeCatalog = {
+      provider: "opencode",
+      enabled: true,
+      status: "ready",
+      models: goModels.map((id) => ({ id, isSelectable: true })),
+    };
+    const { paseo, created, switched, nativeSwitch } = harness({
+      cwd,
+      provider: "claude",
+      model: "sonnet",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [claudeCatalog, opencodeCatalog, codexCatalog],
+    });
+    paseo.providers.listUsage = async () => ({
+      providers: [
+        {
+          providerId: "opencode-go",
+          status: "available",
+          windows: [{ id: "rolling", label: "Rolling", remainingPct: 0 }],
+        },
+        {
+          providerId: "codex",
+          status: "available",
+          windows: [{ id: "weekly", label: "Weekly", remainingPct: 90 }],
+        },
+      ],
+    });
+    const state = new ContinuityState();
+    const agentId = "agent-opencode-go-skip";
+    const result = await runFailover(
+      paseo,
+      {
+        ...DEFAULT_SETTINGS,
+        chain: [
+          entry("claude", "sonnet"),
+          entry("opencode", goModels[0]!),
+          entry("opencode", goModels[1]!),
+          entry("codex"),
+        ],
+        maxSwitchesPerChain: 1,
+      },
+      state,
+      {
+        agent: { id: agentId, provider: "claude", model: "sonnet", workspaceId: "ws", cwd, title: null },
+        turnId: "turn-1",
+        timeline,
+        reason: "quota",
+        evidence: "out of quota",
+      },
+      nativeSwitch,
+    );
+    expect(result).toMatchObject({ status: "created", newAgentId: agentId });
+    expect(switched).toHaveLength(1);
+    expect(switched[0]).toMatchObject({ provider: "codex", model: "gpt-4", agentId });
+    expect(created).toHaveLength(0);
+    expect(state.recentFailovers()).toBe(1);
+    expect(state.automaticSwitches.get(agentId)?.position.sequence).toBe(1);
+  });
+
   it("treats a manual selection of another model on the same provider as an in-place move", async () => {
     const cwd = await tempDir();
     const { paseo, created, switched, nativeSwitch } = harness({

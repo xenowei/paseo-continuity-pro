@@ -195,7 +195,7 @@ export const MESSAGES = {
     "settings.overview.summary":
       "Continuity Pro monitors idle prompt caches and context growth, triggers automatic or one-click in-place /compact, hands off to a fresh same-model chat with zero-token checkpoints, and switches models in the same tab with automatic recovery.",
     "settings.overview.antigravity":
-      "• Antigravity & multi-model chains: Detects Individual quota reached warnings with full reset countdowns, tracks Gemini and Claude / GPT quota buckets separately, and lets any provider add multiple ordered models.",
+      "• Antigravity, OpenCode Go & multi-model chains: Detects Antigravity Individual quota reached warnings with full reset countdowns, tracks Gemini and Claude / GPT quota buckets separately, maps OpenCode opencode-go/* models to the OpenCode Go quota source, and lets any provider add multiple ordered models.",
     "settings.overview.autoCompact":
       "• Automatic & manual /compact: Enable Auto-compact context in place below to run /compact automatically when an idle completed turn crosses your token threshold, or use the composer compact icon anytime.",
     "settings.overview.sameTab":
@@ -216,7 +216,7 @@ export const MESSAGES = {
     "settings.trigger.overloadedHint": "Usually transient; off by default.",
     "settings.section.chain": "Fallback chain",
     "settings.chain.info":
-      "Select, add multiple models for any provider, and order fallback entries. Antigravity tracks Gemini and Claude / GPT quotas and cooldowns separately.",
+      "Select, add multiple models for any provider, and order fallback entries. Antigravity tracks Gemini and Claude / GPT quotas and cooldowns separately, and OpenCode opencode-go/* models use the OpenCode Go quota source.",
     "settings.showPill.label": "Show Continuity Pro pill in composer",
     "settings.showPill.hint":
       "Display a quick session health, compact, and handoff pill in the chat composer bar.",
@@ -437,7 +437,7 @@ export const MESSAGES = {
     "settings.overview.summary":
       "Continuity Pro 监测会话冷缓存与上下文膨胀，支持自动与一键原地压缩上下文（/compact）、同模型零冷读开新窗继续及零 Token 自动快照，并支持在当前标签页内切换备用模型并在恢复后自动切回。",
     "settings.overview.antigravity":
-      "• Antigravity 与多模型链路：自动识别 Individual quota reached 告警与完整重置倒计时，独立隔离 Gemini 与 Claude / GPT 配额冷却，且任意通道均可添加多个模型并独立排序。",
+      "• Antigravity、OpenCode Go 与多模型链路：自动识别 Antigravity 的 Individual quota reached 告警与完整重置倒计时、独立隔离 Gemini 与 Claude / GPT 配额冷却，支持将 OpenCode 下的 opencode-go/* 模型精准关联到 OpenCode Go 额度源，且任意通道均可添加多个模型并独立排序。",
     "settings.overview.autoCompact":
       "• 自动与手动原地压缩：开启下方「自动原地压缩上下文（/compact）」后，对话完成且空闲并达到 Token 阈值时会自动发送 /compact；也可随时点击输入框压缩图标手动触发。",
     "settings.overview.sameTab":
@@ -458,7 +458,7 @@ export const MESSAGES = {
     "settings.trigger.overloadedHint": "通常为瞬时波动，默认关闭。",
     "settings.section.chain": "备用链路",
     "settings.chain.info":
-      "勾选、为任意通道添加多个模型并排序备用顺序；Antigravity 的 Gemini 与 Claude / GPT 各自独立计算额度与冷却。",
+      "勾选、为任意通道添加多个模型并排序备用顺序；Antigravity 的 Gemini 与 Claude / GPT 各自独立计算额度与冷却，OpenCode 下的 opencode-go/* 模型自动关联 OpenCode Go 额度源。",
     "settings.showPill.label": "在输入框显示 Continuity Pro 胶囊条",
     "settings.showPill.hint": "在输入框上方显示会话体量预警、原地压缩与一键继续入口。",
     "settings.warnQuota.label": "剩余额度预警阈值",

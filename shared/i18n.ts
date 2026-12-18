@@ -199,7 +199,7 @@ export const MESSAGES = {
     "settings.overview.autoCompact":
       "• Automatic & manual /compact: Enable Auto-compact context in place below to run /compact automatically when an idle completed turn crosses your token threshold, or use the composer compact icon anytime.",
     "settings.overview.sameTab":
-      "• Same-tab failover & auto recovery: Quota/rate-limit failovers and manual switches stay in the current tab, while auto-switched sessions recheck every minute and restore the highest-priority recovered model once idle.",
+      "• Same-tab failover & auto recovery: Quota/rate-limit failovers and manual switches stay in the current tab, Paseo Bots background chats included. Auto-switched sessions recheck every minute and restore the highest-priority recovered model once idle; choose below whether recovery counts toward loop protection, and manual model changes reset protection counters.",
     "settings.section.language": "Language / 界面语言",
     "settings.language.label": "Interface language",
     "settings.language.hint": "Follow Paseo's app language or pin English / Simplified Chinese.",
@@ -268,6 +268,9 @@ export const MESSAGES = {
     "settings.section.loop": "Loop protection",
     "settings.maxSwitches.label": "Maximum switches per chain",
     "settings.maxConsecutive.label": "Maximum consecutive switches without progress",
+    "settings.recoveryCounts.label": "Count recovery switches as automatic switches",
+    "settings.recoveryCounts.hint":
+      "When a higher-priority model recovers and the chat switches back automatically, count it toward the per-chain limit, the no-progress consecutive limit, and the host-wide failover window. Turn off to keep automatic recovery outside those limits.",
   },
   "zh-CN": {
     // Brand & general
@@ -441,7 +444,7 @@ export const MESSAGES = {
     "settings.overview.autoCompact":
       "• 自动与手动原地压缩：开启下方「自动原地压缩上下文（/compact）」后，对话完成且空闲并达到 Token 阈值时会自动发送 /compact；也可随时点击输入框压缩图标手动触发。",
     "settings.overview.sameTab":
-      "• 同标签切换与自动回切：额度耗尽或限流触发的自动切换与手动切换均在原标签完成；仅插件自动切换的会话每分钟巡检一次，高优先级模型恢复后自动切回。",
+      "• 同标签切换与自动回切：额度耗尽或限流触发的自动切换与手动切换均在原标签完成（含 Paseo Bots 后台工作区会话）；仅插件自动切换的会话每分钟巡检一次，高优先级模型恢复后自动切回。可在防死循环保护中设置自动回切是否计入切换次数；手动修改模型会重置保护计数。",
     "settings.section.language": "Language / 界面语言",
     "settings.language.label": "界面语言",
     "settings.language.hint": "自动跟随 Paseo 语言，或手动锁定英文 / 简体中文。",
@@ -507,6 +510,9 @@ export const MESSAGES = {
     "settings.section.loop": "防死循环保护",
     "settings.maxSwitches.label": "单条链路最大自动切换次数",
     "settings.maxConsecutive.label": "无进展连续切换上限",
+    "settings.recoveryCounts.label": "高优先级模型恢复后自动切回计入自动切换次数",
+    "settings.recoveryCounts.hint":
+      "开启后，自动切回高优先级模型会计入单条链路切换次数、无进展连续切换次数和主机 10 分钟切换窗口，并受防死循环保护约束；关闭则不计入。",
   },
 } as const;
 

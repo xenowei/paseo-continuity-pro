@@ -294,6 +294,12 @@ export function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
             options={COUNT_OPTIONS}
             onValueChange={(value) => save({ ...values, maxConsecutiveFailovers: Number(value) })}
           />
+          <SettingsSwitch
+            label={t(locale, "settings.recoveryCounts.label")}
+            hint={t(locale, "settings.recoveryCounts.hint")}
+            value={values.recoveryCountsAsSwitch}
+            onValueChange={(recoveryCountsAsSwitch) => save({ ...values, recoveryCountsAsSwitch })}
+          />
         </SettingsCard>
       </SettingsSection>
       {settings.saveError ? <Text style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text> : null}

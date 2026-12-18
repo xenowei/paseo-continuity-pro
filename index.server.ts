@@ -22,6 +22,7 @@ import {
   runFailover,
   sessionHealthFromTimeline,
   recoverPreferredTargets,
+  resetCountsOnManualModelChanges,
 } from "./server/failover";
 import { writeAutoCheckpoint } from "./server/checkpoint";
 import {
@@ -47,6 +48,7 @@ export default function contribute(server: PluginServerContext) {
   let stopped = false;
   let recoveryPaseo: PaseoApi | null = null;
   let checkingRecovery = false;
+  let checkingManualChanges = false;
   const recoveryTimer = setInterval(() => {
     if (!recoveryPaseo || checkingRecovery) return;
     checkingRecovery = true;
@@ -54,6 +56,15 @@ export default function contribute(server: PluginServerContext) {
       .catch((error: unknown) => console.error("[continuity-pro] recovery check failed", errorText(error)))
       .finally(() => { checkingRecovery = false; });
   }, 60_000);
+  const manualChangeTimer = setInterval(() => {
+    if (!recoveryPaseo || checkingManualChanges) return;
+    checkingManualChanges = true;
+    void resetCountsOnManualModelChanges(recoveryPaseo, state, () => stopped || !settings.enabled)
+      .catch((error: unknown) =>
+        console.error("[continuity-pro] manual model change check failed", errorText(error)),
+      )
+      .finally(() => { checkingManualChanges = false; });
+  }, 5_000);
 
   void settingsHandle.read().then((current) => {
     if (current.status === "ready") {
@@ -91,6 +102,7 @@ export default function contribute(server: PluginServerContext) {
 
     // Detached: loading full timeline and agent creation can outlast hook limits.
     void (async () => {
+      if (settings.enabled) recoveryPaseo = paseo;
       const prevCachedHealth = state.session(event.agent.id);
       const eventUsage = extractContextUsage((event.agent as { lastUsage?: unknown }).lastUsage);
       const [loaded, refreshedUsage] = await Promise.all([
@@ -333,6 +345,7 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     stopped = true;
     clearInterval(recoveryTimer);
+    clearInterval(manualChangeTimer);
     removeTurnBeforeHook();
     removeTurnHook();
     unsubscribe();

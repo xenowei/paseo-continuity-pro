@@ -52,6 +52,8 @@ export const ContinuitySettingsSchema = z.object({
     .default({ enabled: false, provider: null, model: null, inputChars: 120_000, timeoutSeconds: 180 }),
   maxSwitchesPerChain: z.number().int().min(1).max(20).default(3),
   maxConsecutiveFailovers: z.number().int().min(1).max(20).default(2),
+  /** Count an automatic recovery switch-back toward the automatic switch limits. */
+  recoveryCountsAsSwitch: z.boolean().default(true),
   cooldownMinutes: z
     .object({
       quota: z.number().min(0).max(24 * 60).default(60),

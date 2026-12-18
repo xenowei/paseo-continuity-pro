@@ -21,6 +21,9 @@ Session-health guardrails, automatic & one-click in-place `/compact`, zero-cold-
 5. **Live localized overview, compact mobile UI & Paseo contributions**
 
    Adds a bilingual Settings **Overview / 功能简介** card, redesigned 3-section composer pill popover, full compact/mobile bottom-sheet layout adaptation (`layout.compact` with Paseo `ScrollView`/`TextInput`), and live-localized panel, Command Center, and `/continuity-pro` slash command labels that follow Paseo's language (`en` / `zh-CN`).
+6. **Paseo Bots background chats & loop-protection controls**
+
+   Composer pills and chain lookups now include agents in background workspaces such as Paseo Bots chats. Loop protection adds a **Count recovery switches as automatic switches** toggle (default on) so automatic priority recovery can count toward per-chain, no-progress, and host-wide limits; changing the model/provider directly in Paseo's native UI resets the protection counters and exhausted latch.
 
 ## Inherited capabilities from Continuity Plus & Continuity
 
@@ -83,13 +86,14 @@ Open **Settings → Plugins → Continuity Pro**. The UI supports **English** an
 | `summary.timeoutSeconds` | `180` | Timeout before falling back to structured plain transcript |
 | `maxSwitchesPerChain` | `3` | Circuit breaker: max automatic switches per chain |
 | `maxConsecutiveFailovers` | `2` | Circuit breaker: max consecutive switches without user progress |
+| `recoveryCountsAsSwitch` | `true` | Count automatic recovery switch-backs toward the switch limits and host-wide failover window |
 | `cooldownMinutes.quota` / `rateLimit` | `60` / `5` | Provider cooldown duration after automatic failover |
 
 Add multiple models from **any provider** (including Antigravity, Claude, Codex, OpenCode, and custom providers) using **Add model** in the fallback chain, and order each model independently. Automatic failover skips models with known exhausted quota or an active cooldown, and skipped entries do not count toward the switch limit.
 
 For Antigravity, Gemini models and Claude / GPT models still share quota tracking and cooldowns within their respective quota group (`Gemini` vs `Claude / GPT`). When one Antigravity group reaches its quota, Continuity Pro cools down that group until its reported reset and can continue on a model from the other group if one is next in the chain.
 
-Provider and model moves keep the same Paseo chat and tab. After automatic failover, the plugin checks provider readiness and quota once a minute and restores the highest available entry above the active one when the chat is idle. Manual moves do not enable automatic restoration. Recovery tracking is kept in the running plugin process. The separate same-model fresh-chat action still opens a new chat.
+Provider and model moves keep the same Paseo chat and tab. After automatic failover, the plugin checks provider readiness and quota once a minute and restores the highest available entry above the active one when the chat is idle. By default recovery switches count toward loop protection (`recoveryCountsAsSwitch: true`); turn it off to keep recovery outside the switch limits. Manual moves do not enable automatic restoration, and changing the model/provider directly in Paseo's native UI resets the loop-protection counters and exhausted latch. Recovery tracking is kept in the running plugin process. The separate same-model fresh-chat action still opens a new chat.
 
 ### Optional debug shadow log
 

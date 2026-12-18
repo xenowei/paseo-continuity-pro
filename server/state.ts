@@ -55,6 +55,8 @@ export class ContinuityState {
   private failoverTimes: number[] = [];
   /** Chains where all providers are cooling down or unavailable. */
   private readonly exhaustedChains = new Set<string>();
+  /** Provider/model the chain was exhausted on, used to detect a manual model change. */
+  private readonly exhaustedSnapshots = new Map<string, { provider: string; model: string | null }>();
   /** Per-agent session size. Lost on reload; the health RPC rebuilds it on demand. */
   private readonly sessions = new Map<string, SessionHealth>();
   /** Negative cache for agents whose timeline fetch failed (epoch ms until expiry). */
@@ -116,12 +118,14 @@ export class ContinuityState {
   }
 
   /** Mark a chain as exhausted so auto-failover stops retrying it. */
-  markChainExhausted(chainId: string): void {
+  markChainExhausted(chainId: string, snapshot?: { provider: string; model: string | null }): void {
     this.exhaustedChains.add(chainId);
+    if (snapshot) this.exhaustedSnapshots.set(chainId, snapshot);
   }
 
   clearChainExhausted(chainId: string): void {
     this.exhaustedChains.delete(chainId);
+    this.exhaustedSnapshots.delete(chainId);
   }
 
   isChainExhausted(chainId: string): boolean {
@@ -131,6 +135,32 @@ export class ContinuityState {
   /** Clear exhausted state — called when settings change. */
   clearExhaustedChains(): void {
     this.exhaustedChains.clear();
+    this.exhaustedSnapshots.clear();
+  }
+
+  /** Agent ids whose model choice matters to automatic switch counters. */
+  modelTrackedAgentIds(): string[] {
+    return [...new Set([...this.automaticSwitches.keys(), ...this.exhaustedSnapshots.keys()])];
+  }
+
+  /**
+   * Detect a provider/model change made outside Continuity Pro's own auto-switch flow.
+   * Resets the per-agent automatic switch counters and clears any exhausted latch.
+   */
+  noteExternalModelChange(agentId: string, provider: string, model: string | null): boolean {
+    let changed = false;
+    const tracked = this.automaticSwitches.get(agentId);
+    if (tracked && (tracked.provider !== provider || tracked.model !== model)) {
+      this.automaticSwitches.delete(agentId);
+      this.clearChainExhausted(tracked.position.chainId);
+      changed = true;
+    }
+    const snapshot = this.exhaustedSnapshots.get(agentId);
+    if (snapshot && (snapshot.provider !== provider || snapshot.model !== model)) {
+      this.clearChainExhausted(agentId);
+      changed = true;
+    }
+    return changed;
   }
 
   recordSession(agentId: string, health: SessionHealth): void {

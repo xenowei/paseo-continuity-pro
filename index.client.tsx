@@ -438,7 +438,9 @@ export default function contribute(client: PluginClientContext) {
   const usageTimer = setInterval(poll, 60_000);
 
   void client.paseo.agents
-    .list({ subscribe: {}, signal: lifetime.signal })
+    // Paseo Bots chats live in background workspaces; without includeBackground the
+    // daemon omits those agents and their composer pills are never registered.
+    .list({ subscribe: {}, signal: lifetime.signal, includeBackground: true })
     .then(({ subscription }) => {
       subscription.subscribe({
         snapshot: ({ entries }) => {

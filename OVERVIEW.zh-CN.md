@@ -6,10 +6,10 @@ Continuity Pro 持续监测 Paseo 会话的上下文体量与闲置时长，在�
 
 Continuity Pro 由 Paseo 客户端界面扩展与守护进程（daemon）后台处理器两部分组成，插件内所有介绍与交互文本均根据 Paseo 应用语言（或用户设置）以中文或英文展示。
 
-- **会话健康度与输入框控件**：输入框胶囊条实时显示当前通道对应模型家族的最紧额度窗口、宿主上报的上下文窗口占用量（宿主未上报时自动回退为对话字符估算）、对话轮次与自上轮结束后的闲置时长。当闲置时间、轮次、对话体量或高水位 Token 阈值被触发时，胶囊条会高亮提醒；输入框工具栏同时提供一键压缩按钮，在会话空闲时向当前对话发送 `/compact`。
+- **会话健康度与输入框控件**：输入框胶囊条实时显示当前通道对应模型家族的最紧额度窗口、宿主上报的上下文窗口占用量（宿主未上报时自动回退为对话字符估算）、对话轮次与自上轮结束后的闲置时长。当闲置时间、轮次、对话体量或高水位 Token 阈值被触发时，胶囊条会高亮提醒；输入框工具栏同时提供一键压缩按钮，在会话空闲时向当前对话发送 `/compact`。后台工作区中的会话（包括 Paseo Bots 对话）同样会被纳入，因此其胶囊条与链路成员面板也能正常显示。
 - **自动与手动原地压缩上下文及压缩状态卡片**：开启 **自动原地压缩上下文（`/compact`）** 后，每当非失败回合正常结束、会话空闲且无排队消息时，后台会核对最新 `contextTokens`（缺失时按字符数估算）是否达到 `autoCompactTokens`（默认 `250,000`）并自动原地发送 `/compact`。内置防碰撞与 10 分钟 + 至少 2 轮新对话的退避护栏，会自动跳过 `/compact` 自身、压缩回合与错误回合。每次自动或手动压缩都会在时间线追加 `continuity-pro-compaction` 状态卡片，实时展示压缩中、已完成、被打断或失败状态（失败或被打断时提供重试按钮），并在压缩完成后抑制滞后的高水位红灯预警，直至下一回合宿主刷新 `lastUsage`。
 - **Antigravity、OpenCode Go 配额支持与多模型备用链路**：支持识别 Antigravity 返回的 `Individual quota reached` 配额提示（包括报错、通知及简短助手状态行），精确解析完整重置倒计时（如 `Resets in 7h59m37s`）作为冷却时长，并将 **Antigravity · Gemini** 与 **Antigravity · Claude / GPT** 作为两个独立配额组分别计费冷却；同时支持将 OpenCode 下 `opencode-go/*` 前缀模型精准关联到 Paseo 的 `opencode-go` 额度源，用于胶囊条、弹窗展示与 0% 自动跳过，并隔离非 Go 模型（如 `opencode/*`、`magpie/*`）避免误配。备用链路支持为任意 Provider 添加多个模型并独立排序；自动切换会直接跳过已知额度为零或冷却中的候选模型，跳过的候选不计入切换上限。
-- **同标签原地切换与高优先级自动恢复**：触发自动切换或手动切换模型/Provider 时，插件通过 Paseo 原生接口直接在当前会话与同一标签页内完成切换。后台每 60 秒轮询一次仅由插件自动切走的会话，当链路中更高优先级的模型冷却到期且额度可用、同时当前会话空闲时，自动原地切回该优先级最高项；手动切换会清除自动恢复跟踪，确保尊重你的手动选择。
+- **同标签原地切换与高优先级自动恢复**：触发自动切换或手动切换模型/Provider 时，插件通过 Paseo 原生接口直接在当前会话与同一标签页内完成切换。后台每 60 秒轮询一次仅由插件自动切走的会话，当链路中更高优先级的模型冷却到期且额度可用、同时当前会话空闲时，自动原地切回该优先级最高项。默认情况下自动切回会计入防死循环保护（`recoveryCountsAsSwitch: true`），也可通过设置关闭计数；手动切换会清除自动恢复跟踪，确保尊重你的手动选择；直接在 Paseo 原生界面修改模型/Provider 会重置防死循环计数与已耗尽的熔断标记。
 - **同模型开新窗继续**：在胶囊条弹层中点击 **同模型开新窗继续** 后，插件会从当前时间线提取结构化、已脱敏的交接文稿，写入 `<workspace>/.paseo/continuity-pro/`（目录内置 `*` 的 `.gitignore`），并在同一工作区使用相同 Provider、模型、模式与思考级别开启全新会话零冷读续跑。
 - **结构化低噪提取与可选长总结**：交接提取器优先保留原始与最新用户需求、修改过的文件、最新任务列表、去重后的失败/拦截操作、子代理结论及等待用户选择的编号菜单，同时剥离中间工具噪声。在自动模式下通过 10 级降级控制在单次可读上限内（30,000 字符、44,000 UTF-8 字节、600 行）。若开启独立模型长总结，则先用指定的轻量模型摘要最多 120,000 字符，再附带最多 28,000 字符原文尾部；超时或失败自动回退纯结构化转录。
 - **每轮零 Token 自动进度快照**：每当实质性回合结束，后台在不消耗 LLM Token 的情况下自动写入 `.paseo/continuity-pro/checkpoints/*.md`，并维护近 7 天最多 15 条会话的 `.paseo/continuity-pro/LATEST.md` 索引。
@@ -26,7 +26,7 @@ Continuity Pro 由 Paseo 客户端界面扩展与守护进程（daemon）后台�
 
 ### 核心能力
 
-- 输入框胶囊条：按模型家族分桶展示剩余额度、会话健康度、原地压缩与切换/继续操作。
+- 输入框胶囊条：按模型家族分桶展示剩余额度、会话健康度、原地压缩与切换/继续操作（包含 Paseo Bots 等后台工作区会话）；原生界面手动改模型会重置防死循环保护计数，自动切回是否计入次数可配置。
 - 输入框工具栏按钮：安全触发一键原地 `/compact`（运行中、初始化中或已关闭时自动禁用）。
 - 可选自动原地 `/compact`：到达上下文 Token 阈值且回合完成空闲时自动压缩，带排队检查与退避保护。
 - Antigravity `Individual quota reached` 倒计时识别与 `Gemini` / `Claude / GPT` 双配额组隔离冷却，以及 OpenCode `opencode-go/*` 模型与 `opencode-go` 额度源的精准关联。
@@ -46,7 +46,7 @@ Continuity Pro 由 Paseo 客户端界面扩展与守护进程（daemon）后台�
 - `autoCheckpoint`（默认 `true`）：每轮结束后向 `.paseo/continuity-pro/` 自动落盘快照与 `LATEST.md`。
 - `warnAtRemainingPct`（默认 `15`）、`warnIdleMinutes`（默认 `20`）、`warnIdleMinTurns`（默认 `4`）、`warnTurnCount`（默认 `30`）、`warnTimelineChars`（默认 `120000`）、`warnCriticalTokens`（默认 `250000`）。
 - `autoCompact`（默认 `false`）、`autoCompactTokens`（默认 `250000`，范围 `30000`–`1000000`）：可选开关与 Token 阈值，开启后在上下文达到阈值且回合结束空闲时自动原地发送 `/compact`。
-- `maxSwitchesPerChain`（默认 `3`）、`maxConsecutiveFailovers`（默认 `2`）、`cooldownMinutes`（`quota: 60`、`rateLimit: 5`）、`includeSubagents`（默认 `false`）、`titleBadges`（默认 `true`）、`showComposerPill`（默认 `true`）。
+- `maxSwitchesPerChain`（默认 `3`）、`maxConsecutiveFailovers`（默认 `2`）、`recoveryCountsAsSwitch`（默认 `true`，是否将高优先级自动切回计入自动切换次数与防死循环保护）、`cooldownMinutes`（`quota: 60`、`rateLimit: 5`）、`includeSubagents`（默认 `false`）、`titleBadges`（默认 `true`）、`showComposerPill`（默认 `true`）。
 
 ### 数据访问与外发去向
 

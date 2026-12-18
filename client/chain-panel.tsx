@@ -52,6 +52,7 @@ export function ChainPanel({ agentId, theme, layout, navigation }: PluginAgentPa
         paseo.agents.ref(chainId).refresh().catch(() => null),
         paseo.agents.list({
           filter: { labels: { [LABEL.chainId]: chainId }, includeArchived: true },
+          includeBackground: true,
           page: { limit: 100 },
         }),
       ]);

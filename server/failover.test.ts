@@ -10,6 +10,7 @@ import {
   failoverBlockedByShortChain,
   runFailover,
   recoverPreferredTargets,
+  resetCountsOnManualModelChanges,
 } from "./failover";
 import type { NativeSwitchRequest } from "./native-switch";
 import { ContinuityState } from "./state";
@@ -61,6 +62,7 @@ function harness(options: {
   thinkingOptionId: string | null;
   labels?: Record<string, string>;
   entries: Array<Record<string, unknown>>;
+  timelineItems?: AgentTimelineItem[];
 }) {
   const created: Array<{
     idempotencyKey: string;
@@ -83,7 +85,12 @@ function harness(options: {
             thinkingOptionId: options.thinkingOptionId,
           },
         }),
-        timeline: { append: async () => ({ seq: 1, epoch: "e" }) },
+        timeline: {
+          append: async () => ({ seq: 1, epoch: "e" }),
+          refetch: async () => ({
+            entries: (options.timelineItems ?? timeline).map((item) => ({ item })),
+          }),
+        },
       }),
     },
     providers: {
@@ -513,7 +520,7 @@ describe("preferred provider recovery", () => {
       provider: live.provider,
       model: live.model,
       userTurns: 1,
-      position: { chainId: agentId, sequence: 1, consecutive: 1 },
+      position: { chainId: agentId, sequence: 1, consecutive: 0 },
     });
 
     await recoverPreferredTargets(paseo, settings, state, () => false, nativeSwitch);
@@ -565,6 +572,196 @@ describe("preferred provider recovery", () => {
     expect(state.automaticSwitches.has(agentId)).toBe(false);
     await recoverPreferredTargets(paseo, settings, state, () => false, nativeSwitch);
     expect(switched.map(({ provider }) => provider)).toEqual(["claude", "opencode"]);
+  });
+
+  it("counts recovery switches toward loop protection when enabled", async () => {
+    const live = {
+      cwd: await tempDir(),
+      provider: "opencode",
+      model: "model",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+    };
+    const { paseo, switched, nativeSwitch } = harness(live);
+    const state = new ContinuityState();
+    state.automaticSwitches.set(agentId, {
+      provider: live.provider,
+      model: live.model,
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 1, consecutive: 0 },
+    });
+    await recoverPreferredTargets(paseo, settings, state, () => false, nativeSwitch);
+    expect(switched[0]).toMatchObject({ agentId, provider: "codex", model: "gpt-4" });
+    expect(state.automaticSwitches.get(agentId)).toMatchObject({
+      provider: "codex",
+      model: "gpt-4",
+      position: { chainId: agentId, sequence: 2, consecutive: 1 },
+      userTurns: 1,
+    });
+    expect(state.recentFailovers()).toBe(1);
+  });
+
+  it("resets the consecutive streak on recovery after user progress and blocks recovery at the limit", async () => {
+    const progressTimeline: AgentTimelineItem[] = [
+      { type: "user_message", text: "first" },
+      { type: "assistant_message", text: "answer" },
+      { type: "user_message", text: "second" },
+      { type: "assistant_message", text: "answer" },
+      { type: "user_message", text: "third" },
+    ];
+    const live = {
+      cwd: await tempDir(),
+      provider: "opencode",
+      model: "model",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+      timelineItems: progressTimeline,
+    };
+    const { paseo, nativeSwitch } = harness(live);
+    const state = new ContinuityState();
+    state.automaticSwitches.set(agentId, {
+      provider: live.provider,
+      model: live.model,
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 1, consecutive: 1 },
+    });
+    await recoverPreferredTargets(paseo, settings, state, () => false, nativeSwitch);
+    expect(state.automaticSwitches.get(agentId)).toMatchObject({
+      provider: "codex",
+      model: "gpt-4",
+      position: { sequence: 2, consecutive: 1 },
+      userTurns: 3,
+    });
+    expect(state.recentFailovers()).toBe(1);
+
+    const limitedLive = {
+      cwd: await tempDir(),
+      provider: "opencode",
+      model: "model",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+    };
+    const limited = harness(limitedLive);
+    const limitedState = new ContinuityState();
+    const tracked = {
+      provider: "opencode",
+      model: "model",
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 3, consecutive: 0 },
+    };
+    limitedState.automaticSwitches.set(agentId, tracked);
+    await recoverPreferredTargets(limited.paseo, settings, limitedState, () => false, limited.nativeSwitch);
+    expect(limited.switched).toHaveLength(0);
+    expect(limitedState.automaticSwitches.get(agentId)).toBe(tracked);
+    expect(limitedState.recentFailovers()).toBe(0);
+  });
+
+  it("leaves recovery switches out of loop protection when disabled", async () => {
+    const live = {
+      cwd: await tempDir(),
+      provider: "opencode",
+      model: "model",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+    };
+    const { paseo, switched, nativeSwitch } = harness(live);
+    const state = new ContinuityState();
+    const tracked = {
+      provider: "opencode",
+      model: "model",
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 1, consecutive: 1 },
+    };
+    state.automaticSwitches.set(agentId, tracked);
+    await recoverPreferredTargets(
+      paseo,
+      { ...settings, recoveryCountsAsSwitch: false },
+      state,
+      () => false,
+      nativeSwitch,
+    );
+    expect(switched[0]).toMatchObject({ agentId, provider: "codex", model: "gpt-4" });
+    expect(state.automaticSwitches.get(agentId)).toMatchObject({
+      provider: "codex",
+      model: "gpt-4",
+      position: tracked.position,
+    });
+    expect(state.recentFailovers()).toBe(0);
+  });
+
+  it("detects a native model change and resets counters and the exhausted latch", async () => {
+    const live = {
+      cwd: await tempDir(),
+      provider: "opencode",
+      model: "model",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+    };
+    const { paseo } = harness(live);
+    const state = new ContinuityState();
+    state.automaticSwitches.set(agentId, {
+      provider: "opencode",
+      model: "model",
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 2, consecutive: 2 },
+    });
+    state.markChainExhausted(agentId, { provider: "opencode", model: "model" });
+    await resetCountsOnManualModelChanges(paseo, state, () => false);
+    expect(state.automaticSwitches.has(agentId)).toBe(true);
+    expect(state.isChainExhausted(agentId)).toBe(true);
+
+    live.provider = "claude";
+    live.model = "sonnet";
+    await resetCountsOnManualModelChanges(paseo, state, () => false);
+    expect(state.automaticSwitches.has(agentId)).toBe(false);
+    expect(state.isChainExhausted(agentId)).toBe(false);
+  });
+
+  it("lets an automatic failover proceed after a native model change reset the breaker", async () => {
+    const cwd = await tempDir();
+    const live = {
+      cwd,
+      provider: "codex",
+      model: "gpt-4",
+      currentModeId: null,
+      thinkingOptionId: null,
+      entries: [codexCatalog, claudeCatalog, backup],
+    };
+    const { paseo, switched, nativeSwitch } = harness(live);
+    const state = new ContinuityState();
+    state.automaticSwitches.set(agentId, {
+      provider: "claude",
+      model: "sonnet",
+      userTurns: 1,
+      position: { chainId: agentId, sequence: 3, consecutive: 2 },
+    });
+    state.markChainExhausted(agentId, { provider: "claude", model: "sonnet" });
+    const result = await runFailover(
+      paseo,
+      settings,
+      state,
+      {
+        agent: { id: agentId, provider: "codex", model: "gpt-4", workspaceId: "ws", cwd, title: null },
+        turnId: "turn-1",
+        timeline,
+        reason: "quota",
+        evidence: "limit reached",
+      },
+      nativeSwitch,
+    );
+    expect(result).toMatchObject({ status: "created", newAgentId: agentId });
+    expect(switched[0]).toMatchObject({ agentId, provider: "claude", model: "sonnet" });
+    expect(state.automaticSwitches.get(agentId)?.position).toEqual({
+      chainId: agentId,
+      sequence: 1,
+      consecutive: 1,
+    });
+    expect(state.recentFailovers()).toBe(1);
   });
 });
 

@@ -129,12 +129,18 @@ export async function runFailover(
   }
 
   const labels = refreshed?.agent.labels ?? {};
+  // A model/provider chosen outside the plugin (for example in Paseo's native
+  // picker) resets the protection counters and clears any exhausted latch.
+  state.noteExternalModelChange(agent.id, fromProvider, sourceModel);
   const recorded = state.automaticSwitches.get(agent.id);
   const tracked = recorded?.provider === fromProvider && recorded.model === sourceModel ? recorded : undefined;
-  if (recorded && !tracked) state.automaticSwitches.delete(agent.id);
-  const position = tracked?.position ?? chainPositionFromLabels(agent.id, labels);
+  if (recorded && !tracked) {
+    state.automaticSwitches.delete(agent.id);
+    state.clearChainExhausted(recorded.position.chainId);
+  }
+  let position = tracked?.position ?? chainPositionFromLabels(agent.id, labels);
   const userTurns = userMessages(request.timeline).length;
-  const madeProgress = tracked
+  let madeProgress = tracked
     ? userTurns > tracked.userTurns + 1
     : !labels[LABEL.chainId] || userTurns > 1;
   const same = allowsSameProvider({
@@ -149,6 +155,12 @@ export async function runFailover(
   if (reason === "manual") {
     state.clearExhaustedChains();
     state.automaticSwitches.delete(agent.id);
+    // Changing model/provider manually resets loop protection; a same-model
+    // compact is not a model change and carries the chain counters forward.
+    if (!same) {
+      position = { ...position, sequence: 0, consecutive: 0 };
+      madeProgress = true;
+    }
   } else if (state.isChainExhausted(position.chainId)) {
     log("chain already exhausted, skipping auto-failover", position.chainId);
     return {
@@ -158,7 +170,7 @@ export async function runFailover(
     };
   }
 
-  if (!same) {
+  if (!same && reason !== "manual") {
     const breaker = checkBreaker({
       position,
       madeProgress,
@@ -169,7 +181,7 @@ export async function runFailover(
       recentFailovers: state.recentFailovers(),
     });
     if (!breaker.ok) {
-      state.markChainExhausted(position.chainId);
+      state.markChainExhausted(position.chainId, { provider: fromProvider, model: sourceModel });
       await card({ status: "halted", detail: breaker.reason });
       return { status: "halted", newAgentId: null, message: breaker.reason };
     }
@@ -183,7 +195,7 @@ export async function runFailover(
     const message = same
       ? "Could not open a new chat on the current model (no selectable model was found)."
       : "No fallback provider is available (all are cooling down, unavailable, or unconfigured).";
-    if (!same) state.markChainExhausted(position.chainId);
+    if (!same) state.markChainExhausted(position.chainId, { provider: fromProvider, model: sourceModel });
     await card({ status: same ? "failed" : "exhausted", detail: message });
     return { status: same ? "failed" : "exhausted", newAgentId: null, message };
   }
@@ -534,8 +546,16 @@ export async function recoverPreferredTargets(
       const handle = paseo.agents.ref(agentId);
       const snapshot = await handle.refresh();
       const agent = snapshot?.agent;
-      if (!agent || agent.archivedAt || agent.status === "closed" ||
-        providerIdOf(agent.provider) !== tracked.provider || agent.model !== tracked.model) {
+      if (!agent || agent.archivedAt || agent.status === "closed") {
+        if (state.automaticSwitches.get(agentId) === tracked && !state.isInFlight(agentId)) {
+          state.automaticSwitches.delete(agentId);
+        }
+        continue;
+      }
+      const agentProvider = providerIdOf(agent.provider);
+      const agentModel = modelIdOf(agent.provider, agent.model);
+      if (agentProvider !== tracked.provider || agentModel !== tracked.model) {
+        state.noteExternalModelChange(agentId, agentProvider, agentModel);
         if (state.automaticSwitches.get(agentId) === tracked && !state.isInFlight(agentId)) {
           state.automaticSwitches.delete(agentId);
         }
@@ -568,7 +588,37 @@ export async function recoverPreferredTargets(
 
       const live = (await handle.refresh())?.agent;
       if (!live || !canSwitchAgent(live) || providerIdOf(live.provider) !== tracked.provider ||
-        live.model !== tracked.model || isStopped()) continue;
+        modelIdOf(live.provider, live.model) !== tracked.model || isStopped()) continue;
+      let nextTracked: typeof tracked = { ...tracked, provider: target.provider, model: target.model };
+      let countedRecovery = false;
+      if (settings.recoveryCountsAsSwitch) {
+        const loaded = await loadTimeline(paseo, agentId).catch(() => null);
+        const currentTurns = loaded ? userMessages(loaded.items).length : tracked.userTurns + 1;
+        const madeProgress = currentTurns > tracked.userTurns + 1;
+        const breaker = checkBreaker({
+          position: tracked.position,
+          madeProgress,
+          settings: { ...settings, chainLength: settings.chain.length },
+          recentFailovers: state.recentFailovers(),
+        });
+        if (!breaker.ok) {
+          log("automatic recovery skipped by loop protection", agentId, breaker.reason);
+          continue;
+        }
+        if (isStopped() || state.automaticSwitches.get(agentId) !== tracked) continue;
+        countedRecovery = true;
+        nextTracked = {
+          ...tracked,
+          provider: target.provider,
+          model: target.model,
+          userTurns: currentTurns,
+          position: {
+            ...tracked.position,
+            sequence: tracked.position.sequence + 1,
+            consecutive: nextConsecutive(tracked.position, madeProgress),
+          },
+        };
+      }
       await nativeSwitch({
         agentId,
         currentProvider: tracked.provider,
@@ -576,7 +626,8 @@ export async function recoverPreferredTargets(
         prompt: "The preferred provider has recovered. Use the prior conversation as context and wait for the next instruction.",
         resumeOnSameProvider: false,
       });
-      state.automaticSwitches.set(agentId, { ...tracked, provider: target.provider, model: target.model });
+      if (countedRecovery) state.recordFailover();
+      state.automaticSwitches.set(agentId, nextTracked);
       state.clearChainExhausted(tracked.position.chainId);
       await cardWriter(paseo, agentId, {
         reason: "recovered",
@@ -587,6 +638,34 @@ export async function recoverPreferredTargets(
       log("could not restore the preferred provider", agentId, errorText(error));
     } finally {
       if (locked) state.finishInFlight(agentId);
+    }
+  }
+}
+
+/**
+ * Watches chats whose automatic-switch counters or exhausted latch are active and
+ * resets protection state when the provider/model was changed outside the plugin
+ * (for example from Paseo's native model picker).
+ */
+export async function resetCountsOnManualModelChanges(
+  paseo: PaseoApi,
+  state: ContinuityState,
+  isStopped: () => boolean,
+): Promise<void> {
+  if (isStopped()) return;
+  for (const agentId of state.modelTrackedAgentIds()) {
+    if (isStopped()) return;
+    if (state.isInFlight(agentId)) continue;
+    try {
+      const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
+      if (!agent || agent.archivedAt || agent.status === "closed") continue;
+      const provider = providerIdOf(agent.provider);
+      const model = modelIdOf(agent.provider, agent.model);
+      if (state.noteExternalModelChange(agentId, provider, model)) {
+        log("manual model change detected; reset loop protection counts", { agentId, provider, model });
+      }
+    } catch {
+      // Missing or unreachable agents are handled by the recovery poll.
     }
   }
 }

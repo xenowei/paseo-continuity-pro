@@ -24,6 +24,9 @@ Session-health guardrails, automatic & one-click in-place `/compact`, zero-cold-
 6. **Paseo Bots background chats & loop-protection controls**
 
    Composer pills and chain lookups now include agents in background workspaces such as Paseo Bots chats. Loop protection adds a **Count recovery switches as automatic switches** toggle (default on) so automatic priority recovery can count toward per-chain, no-progress, and host-wide limits; changing the model/provider directly in Paseo's native UI resets the protection counters and exhausted latch.
+7. **Isolated composer popovers across panes**
+
+   Composer pills use Paseo's declarative per-mount pill slot (`addComposerPillItem` + `ComposerPill`), so every mounted pill owns its popover open state and trigger anchor. When the same conversation is visible in multiple panes, clicking a pill opens only one popover anchored to that pill — no duplicate popovers and no top-left ghost popover.
 
 ## Inherited capabilities from Continuity Plus & Continuity
 

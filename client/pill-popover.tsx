@@ -1,4 +1,4 @@
-import { useAgent, usePaseo, useRpc, type PluginButtonContentProps } from "@getpaseo/plugin/client";
+import { useAgent, usePaseo, useRpc, type PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { useToast, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -48,9 +48,8 @@ export function createPillPopover(
   onSwitched: (input: { workspaceId: string; agentId: string }) => void,
   liveUsageStore?: LiveUsageStore,
 ) {
-  return function PillPopover(props: PluginButtonContentProps) {
-    if (props.context !== "agent") return null;
-    return <AgentPopover {...props} agentId={props.agentId} />;
+  return function PillPopover(props: PluginComposerPillPopoverProps) {
+    return <AgentPopover {...props} />;
   };
 
   function AgentPopover({
@@ -59,7 +58,7 @@ export function createPillPopover(
     theme,
     layout,
     close,
-  }: PluginButtonContentProps & { agentId: string }) {
+  }: PluginComposerPillPopoverProps) {
     const compact = layout.compact;
     const paseo = usePaseo();
     const toast = useToast();

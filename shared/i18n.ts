@@ -193,7 +193,7 @@ export const MESSAGES = {
     "settings.reset": "Reset to defaults",
     "settings.section.overview": "Overview",
     "settings.overview.summary":
-      "Continuity Pro monitors idle prompt caches and context growth, triggers automatic or one-click in-place /compact, hands off to a fresh same-model chat with zero-token checkpoints, and switches models in the same tab with automatic recovery.",
+      "Continuity Pro monitors idle prompt caches and context growth, triggers automatic or one-click in-place /compact, hands off to a fresh same-model chat with zero-token checkpoints, and switches models in the same tab with automatic recovery. Each mounted composer pill keeps its own popover state, so the same chat open in multiple panes only opens the clicked pill's popover.",
     "settings.overview.antigravity":
       "• Antigravity, OpenCode Go & multi-model chains: Detects Antigravity Individual quota reached warnings with full reset countdowns, tracks Gemini and Claude / GPT quota buckets separately, maps OpenCode opencode-go/* models to the OpenCode Go quota source, and lets any provider add multiple ordered models.",
     "settings.overview.autoCompact":
@@ -438,7 +438,7 @@ export const MESSAGES = {
     "settings.reset": "恢复默认设置",
     "settings.section.overview": "功能简介",
     "settings.overview.summary":
-      "Continuity Pro 监测会话冷缓存与上下文膨胀，支持自动与一键原地压缩上下文（/compact）、同模型零冷读开新窗继续及零 Token 自动快照，并支持在当前标签页内切换备用模型并在恢复后自动切回。",
+      "Continuity Pro 监测会话冷缓存与上下文膨胀，支持自动与一键原地压缩上下文（/compact）、同模型零冷读开新窗继续及零 Token 自动快照，并支持在当前标签页内切换备用模型并在恢复后自动切回。每个输入框胶囊条独立持有弹层状态，同一会话在多个分栏中打开时只会弹出被点击的那一个弹层。",
     "settings.overview.antigravity":
       "• Antigravity、OpenCode Go 与多模型链路：自动识别 Antigravity 的 Individual quota reached 告警与完整重置倒计时、独立隔离 Gemini 与 Claude / GPT 配额冷却，支持将 OpenCode 下的 opencode-go/* 模型精准关联到 OpenCode Go 额度源，且任意通道均可添加多个模型并独立排序。",
     "settings.overview.autoCompact":

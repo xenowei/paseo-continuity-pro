@@ -1,4 +1,10 @@
-import { defineTranslations, type PluginButtonRegistration, type PluginClientContext } from "@getpaseo/plugin/client";
+import { useSyncExternalStore } from "react";
+import {
+  defineTranslations,
+  type PluginClientContext,
+  type PluginComposerPillItemProps,
+} from "@getpaseo/plugin/client";
+import { ComposerPill } from "@getpaseo/plugin/client/ui";
 import { ChainPanel } from "./client/chain-panel";
 import { createCompactComposerItem } from "./client/compact-composer-item";
 import { CompactionCard } from "./client/compaction-card";
@@ -201,11 +207,24 @@ export default function contribute(client: PluginClientContext) {
   });
 
   // Composer pills & compact toolbar action management
-  const pills = new Map<string, PluginButtonRegistration>();
   const agents = new Map<string, { provider: string; model: string | null; status?: string }>();
   const liveUsageByAgent = new Map<string, ContextUsage>();
   const liveUsageListeners = new Set<() => void>();
+  const pillStateListeners = new Set<() => void>();
+  let pillStateVersion = 0;
   const delayedHealthTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const subscribePillState = (listener: () => void) => {
+    pillStateListeners.add(listener);
+    return () => {
+      pillStateListeners.delete(listener);
+    };
+  };
+  const getPillStateVersion = () => pillStateVersion;
+  const notifyPillState = () => {
+    pillStateVersion += 1;
+    for (const listener of pillStateListeners) listener();
+  };
 
   const clearDelayedHealthTimer = (agentId: string) => {
     const existingTimer = delayedHealthTimers.get(agentId);
@@ -232,6 +251,7 @@ export default function contribute(client: PluginClientContext) {
     }
     liveUsageByAgent.set(agentId, next);
     notifyLiveUsage();
+    notifyPillState();
   };
 
   let cachedSettings: ContinuitySettings | null = null;
@@ -284,13 +304,7 @@ export default function contribute(client: PluginClientContext) {
     };
   };
 
-  const refreshPills = () => {
-    for (const [agentId, pill] of pills) {
-      const agent = agents.get(agentId);
-      if (agent) pill.update(pillPresentation(agentId, agent.provider, agent.model));
-    }
-  };
-  const unsubscribeLocale = subscribeLocale(refreshPills);
+  const unsubscribeLocale = subscribeLocale(notifyPillState);
 
   const refreshAgentHealth = (agentId: string) => {
     void client
@@ -298,9 +312,7 @@ export default function contribute(client: PluginClientContext) {
       .then((health) => {
         if (!health) return undefined;
         healthByAgent.set(agentId, health);
-        const agent = agents.get(agentId);
-        const pill = pills.get(agentId);
-        if (agent && pill) pill.update(pillPresentation(agentId, agent.provider, agent.model));
+        notifyPillState();
         return undefined;
       })
       .catch(() => {});
@@ -323,6 +335,29 @@ export default function contribute(client: PluginClientContext) {
     ({ workspaceId, agentId }) => client.openPanel("continuity-pro-chain", { workspaceId, agentId }),
     liveUsageStore,
   );
+  // Declarative composer pill items keep per-mount popover state in the host. The legacy
+  // addComposerPill button store shares one open flag per registration, so two mounted copies
+  // of the same agent (for example two panes) open both popovers at once.
+  function PillItem({ agentId, openPopover }: PluginComposerPillItemProps) {
+    useSyncExternalStore(subscribePillState, getPillStateVersion, getPillStateVersion);
+    const agent = agents.get(agentId);
+    if (!agent) return null;
+    const presentation = pillPresentation(agentId, agent.provider, agent.model);
+    if (!presentation.visible) return null;
+    return (
+      <ComposerPill
+        icon="ArrowRightLeft"
+        title={presentation.title}
+        label={presentation.label}
+        onPress={() => openPopover(PillPopover)}
+      />
+    );
+  }
+  const removePillItem = client.addComposerPillItem({
+    id: "continuity-pro-pill",
+    title: "Continuity Pro",
+    Component: PillItem,
+  });
   const removeCompactComposerItem = client.addComposerItem({
     id: "continuity-pro-compact-context",
     Component: createCompactComposerItem({
@@ -341,7 +376,7 @@ export default function contribute(client: PluginClientContext) {
       .listUsage()
       .then((result) => {
         usage = result.providers;
-        refreshPills();
+        notifyPillState();
         return undefined;
       })
       .catch(() => {});
@@ -357,57 +392,48 @@ export default function contribute(client: PluginClientContext) {
   }) => {
     if (lifetime.signal.aborted || !agent.workspaceId) return;
     const agentId = agent.id;
-    const workspaceId = agent.workspaceId;
     const model = agent.model ?? null;
     const prev = agents.get(agentId);
     updateLiveUsage(agentId, agent.lastUsage);
     agents.set(agentId, { provider: agent.provider, model, status: agent.status });
-    const existing = pills.get(agentId);
-    if (existing) {
-      existing.update(pillPresentation(agentId, agent.provider, model));
-      if (prev?.status !== "running" && agent.status === "running") {
-        clearDelayedHealthTimer(agentId);
+    if (!prev) {
+      if (!healthRequested.has(agentId)) {
+        healthRequested.add(agentId);
         refreshAgentHealth(agentId);
-      } else if (prev?.status === "running" && agent.status && agent.status !== "running") {
-        clearDelayedHealthTimer(agentId);
-        refreshAgentHealth(agentId);
-        delayedHealthTimers.set(
-          agentId,
-          setTimeout(() => {
-            delayedHealthTimers.delete(agentId);
-            if (!lifetime.signal.aborted) {
-              refreshAgentHealth(agentId);
-            }
-          }, 600),
-        );
       }
-      return;
-    }
-    if (!healthRequested.has(agentId)) {
-      healthRequested.add(agentId);
+    } else if (prev.status !== "running" && agent.status === "running") {
+      clearDelayedHealthTimer(agentId);
       refreshAgentHealth(agentId);
-    }
-
-    pills.set(
-      agentId,
-      client.addComposerPill({
-        id: "continuity-pro-pill",
-        workspaceId,
+    } else if (prev.status === "running" && agent.status && agent.status !== "running") {
+      clearDelayedHealthTimer(agentId);
+      refreshAgentHealth(agentId);
+      delayedHealthTimers.set(
         agentId,
-        button: {
-          icon: "ArrowRightLeft",
-          ...pillPresentation(agentId, agent.provider, model),
-          behavior: { kind: "popover", Content: PillPopover },
-        },
-      }),
-    );
+        setTimeout(() => {
+          delayedHealthTimers.delete(agentId);
+          if (!lifetime.signal.aborted) {
+            refreshAgentHealth(agentId);
+          }
+        }, 600),
+      );
+    }
+    notifyPillState();
   };
 
-  const removeAllPills = () => {
+  const removeTrackedAgent = (agentId: string) => {
+    clearDelayedHealthTimer(agentId);
+    agents.delete(agentId);
+    healthByAgent.delete(agentId);
+    healthRequested.delete(agentId);
+    if (liveUsageByAgent.delete(agentId)) {
+      notifyLiveUsage();
+    }
+    notifyPillState();
+  };
+
+  const clearTrackedAgents = () => {
     for (const timer of delayedHealthTimers.values()) clearTimeout(timer);
     delayedHealthTimers.clear();
-    for (const pill of pills.values()) pill.remove();
-    pills.clear();
     agents.clear();
     healthByAgent.clear();
     healthRequested.clear();
@@ -415,6 +441,7 @@ export default function contribute(client: PluginClientContext) {
       liveUsageByAgent.clear();
       notifyLiveUsage();
     }
+    notifyPillState();
   };
 
   const pollSettings = () => {
@@ -423,7 +450,7 @@ export default function contribute(client: PluginClientContext) {
       .then((settings) => {
         cachedSettings = settings;
         setLanguageSetting(settings.language);
-        refreshPills();
+        notifyPillState();
         return undefined;
       })
       .catch(() => {});
@@ -439,13 +466,21 @@ export default function contribute(client: PluginClientContext) {
 
   void client.paseo.agents
     // Paseo Bots chats live in background workspaces; without includeBackground the
-    // daemon omits those agents and their composer pills are never registered.
+    // daemon omits those agents and the pill has no usage/health data to render.
     .list({ subscribe: {}, signal: lifetime.signal, includeBackground: true })
     .then(({ subscription }) => {
       subscription.subscribe({
         snapshot: ({ entries }) => {
-          removeAllPills();
-          for (const { agent } of entries) registerPill(agent);
+          const seen = new Set<string>();
+          for (const { agent } of entries) {
+            if (!agent.workspaceId) continue;
+            seen.add(agent.id);
+            registerPill(agent);
+          }
+          for (const agentId of Array.from(agents.keys())) {
+            if (!seen.has(agentId)) removeTrackedAgent(agentId);
+          }
+          notifyPillState();
         },
         update: (message) => {
           if (message.type !== "agent_update") return;
@@ -453,13 +488,7 @@ export default function contribute(client: PluginClientContext) {
           if (update.kind === "upsert") {
             registerPill(update.agent);
           } else if ("agentId" in update && typeof update.agentId === "string") {
-            clearDelayedHealthTimer(update.agentId);
-            pills.get(update.agentId)?.remove();
-            pills.delete(update.agentId);
-            agents.delete(update.agentId);
-            healthByAgent.delete(update.agentId);
-            healthRequested.delete(update.agentId);
-            if (liveUsageByAgent.delete(update.agentId)) notifyLiveUsage();
+            removeTrackedAgent(update.agentId);
           }
         },
       });
@@ -472,11 +501,10 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     clearInterval(usageTimer);
     lifetime.abort();
-    for (const timer of delayedHealthTimers.values()) clearTimeout(timer);
-    delayedHealthTimers.clear();
+    clearTrackedAgents();
     unsubscribeLocale();
     resetLocaleStore();
     removeCompactComposerItem();
-    removeAllPills();
+    removePillItem();
   };
 }

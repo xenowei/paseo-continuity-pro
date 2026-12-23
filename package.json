@@ -1,6 +1,6 @@
 {
   "name": "paseo-continuity-pro",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Idle cache-expiry warnings, automatic & one-click in-place /compact, zero-cold-read handoffs, automatic checkpoints, and same-tab failover & recovery (including Paseo Bots background chats, Antigravity and OpenCode Go quota tracking, multi-model chains, configurable loop protection, and isolated multi-pane composer popovers) for Paseo agents",
   "license": "MIT",
   "author": "xenowei",

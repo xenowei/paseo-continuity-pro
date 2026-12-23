@@ -3,6 +3,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { SettingsRow, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text } from "react-native";
+import type { ProviderSnapshotEntry } from "./chain-editor-model";
+import { providerSnapshotEntries } from "../shared/provider-snapshot";
 import { t, type Locale } from "../shared/i18n";
 import type { ContinuitySettings } from "../shared/settings";
 import { Dropdown } from "./dropdown";
@@ -36,7 +38,9 @@ export function SummarySettings({ values, save, theme, compact = false }: Props)
     queryKey: ["continuity-pro-providers-snapshot"],
     queryFn: async () => await paseo.providers.snapshot(),
   });
-  const providers = (snapshot.data?.entries ?? []).filter((e) => e.enabled && e.status === "ready");
+  const providers = providerSnapshotEntries<ProviderSnapshotEntry>(snapshot.data).filter(
+    (e) => e.enabled && e.status === "ready",
+  );
   const selected = providers.find((e) => e.provider === summary.provider);
   const update = (patch: Partial<ContinuitySettings["summary"]>) =>
     save({ ...values, summary: { ...summary, ...patch } });

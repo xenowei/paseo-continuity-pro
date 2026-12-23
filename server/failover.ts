@@ -17,6 +17,7 @@ import {
   type TransitionCard,
 } from "../shared/contracts";
 import { LABEL, buildSuccessorTitle, providerIdOf } from "../shared/labels";
+import { providerSnapshotEntries } from "../shared/provider-snapshot";
 import { extractContextUsage, type ContextUsage } from "../shared/session-health";
 import type { ChainEntry, ContinuitySettings } from "../shared/settings";
 import { checkBreaker, chainPositionFromLabels, nextConsecutive, pickNextEntry } from "./chain";
@@ -372,7 +373,7 @@ async function resolveSameProvider(
     log("provider snapshot failed", errorText(error));
     return null;
   });
-  const entries = (catalog?.entries ?? []) as CatalogEntry[];
+  const entries = providerSnapshotEntries(catalog) as CatalogEntry[];
   const info = entries.find((entry) => providerIdOf(entry.provider ?? "") === provider);
   const models = selectableModels(info);
   const liveModel = modelIdOf(agent.provider, snapshot?.model ?? agent.model);
@@ -428,7 +429,7 @@ async function resolveTarget(
     log("provider snapshot failed", errorText(error));
     return null;
   });
-  const rawEntries = (snapshot?.entries ?? []) as CatalogEntry[];
+  const rawEntries = providerSnapshotEntries(snapshot) as CatalogEntry[];
   const entries = new Map(rawEntries.map((entry) => [providerIdOf(entry.provider ?? ""), entry]));
   const defaults = settings.chain.map((entry) => {
     if (modelIdOf(entry.provider, entry.model)) return entry;

@@ -16,7 +16,7 @@ Continuity Pro 由 Paseo 客户端界面扩展与守护进程（daemon）后台�
 
 ## 配置与环境要求
 
-- **Paseo 版本**：需要 Paseo `>=0.21.0`。
+- **Paseo 版本**：需要 Paseo `>=0.21.0`。通道目录读取同时兼容完整 `entries` 与 Paseo 0.22.3 线缆模式插件运行时返回的紧凑 `compactSnapshot.entries` 结构。
 - **支持系统**：支持 macOS、Linux 与 Windows。
 - **账号与通道**：直接复用你已在 Paseo 中配置登录的 Provider。自动切换需要备用链路至少配置 2 个就绪条目（例如 Antigravity Gemini 与 Claude/GPT 模型、Codex、Claude 或 OpenCode）；同模型开新窗继续、自动与手动原地 `/compact`、会话健康预警与自动快照仅需 1 个 Provider 即可使用。
 - **设置入口**：打开 **Settings → Plugins → Continuity Pro**（设置页面顶部提供跟随当前语言的插件功能简介），可设置界面语言（`auto` 自动跟随 Paseo、`en` 英文、`zh-CN` 简体中文）、自动原地压缩开关与阈值、多模型备用链路、预警阈值与可选摘要模型。

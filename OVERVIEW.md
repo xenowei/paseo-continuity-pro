@@ -16,7 +16,7 @@ Continuity Pro runs a client UI inside the Paseo app and a background handler in
 
 ## Setup
 
-- **Paseo version**: Requires Paseo `>=0.21.0`.
+- **Paseo version**: Requires Paseo `>=0.21.0`. Provider catalog reads accept both full `entries` and the compact `compactSnapshot.entries` shape returned by Paseo 0.22.3's wire-mode plugin runtime.
 - **Operating systems**: Works on macOS, Linux, and Windows.
 - **Providers and accounts**: Uses providers already configured and authenticated in Paseo. Automatic failover requires at least two ready entries in the fallback chain (such as Antigravity Gemini and Claude/GPT models, Codex, Claude, or OpenCode). Same-model fresh chat handoffs, automatic and manual in-place `/compact`, session health warnings, and automatic checkpoints work with a single provider.
 - **Settings**: Open **Settings → Plugins → Continuity Pro** to view the localized plugin overview, set the interface language (`auto`, `en`, or `zh-CN`), configure automatic in-place `/compact` thresholds, arrange multi-model fallback chains, adjust idle/size/critical thresholds, toggle auto-checkpoints, or configure an optional summarizer model.

@@ -27,6 +27,9 @@ Session-health guardrails, automatic & one-click in-place `/compact`, zero-cold-
 7. **Isolated composer popovers across panes**
 
    Composer pills use Paseo's declarative per-mount pill slot (`addComposerPillItem` + `ComposerPill`), so every mounted pill owns its popover open state and trigger anchor. When the same conversation is visible in multiple panes, clicking a pill opens only one popover anchored to that pill — no duplicate popovers and no top-left ghost popover.
+8. **Paseo 0.22.3 wire snapshot compatibility**
+
+   Provider snapshots now handle Paseo's compact "wire" responses (`compactSnapshot.entries`) in addition to full `entries`, so the fallback-chain editor, summarizer provider picker, and automatic failover all read the live provider catalog on Paseo 0.22.3+ without showing "No providers available" or "Unknown or unavailable provider" for valid chain entries.
 
 ## Inherited capabilities from Continuity Plus & Continuity
 

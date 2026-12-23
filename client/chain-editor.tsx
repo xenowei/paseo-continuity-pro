@@ -11,7 +11,9 @@ import {
   buildChainEditorItems,
   patchChainModel,
   selectableModelsForChainItem,
+  type ProviderSnapshotEntry,
 } from "./chain-editor-model";
+import { providerSnapshotEntries } from "../shared/provider-snapshot";
 import { Dropdown } from "./dropdown";
 import { useLocale } from "./locale-store";
 
@@ -32,7 +34,7 @@ export function ChainEditor({ chain, onChainChange, theme, compact = false }: Ch
   });
 
   const { chainItems, availableItems } = useMemo(
-    () => buildChainEditorItems(chain, snapshotResult?.entries ?? []),
+    () => buildChainEditorItems(chain, providerSnapshotEntries(snapshotResult) as readonly ProviderSnapshotEntry[]),
     [chain, snapshotResult],
   );
 
